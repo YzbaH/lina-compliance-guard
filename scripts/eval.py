@@ -307,9 +307,21 @@ def run_appsec_and_api_suite() -> tuple[bool, dict[str, Any]]:
             f"global={ev_body.get('resumo_global')}, ms={ev_body.get('duracao_ms')}",
         )
 
-        # 12. Root route responds 200
+        # 12. Root frontend delivery, XSS-safe DOM (no innerHTML), and 4 Lina poses
         r_root = client.get("/")
-        record("root_endpoint_ok", r_root.status_code == 200, f"status={r_root.status_code}")
+        html_body = r_root.text
+        pose_codes = [
+            client.get(f"/assets/lina/{p}").status_code
+            for p in ("lina-ola.png", "lina-pensando.png", "lina-alerta.png", "lina-explicando.png")
+        ]
+        record(
+            "frontend_and_lina_assets_ok",
+            r_root.status_code == 200
+            and "Dados 100% FICTÍCIOS" in html_body
+            and "innerHTML" not in html_body
+            and all(c == 200 for c in pose_codes),
+            f"root={r_root.status_code}, poses={pose_codes}",
+        )
 
     tmp_dir.cleanup()
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
