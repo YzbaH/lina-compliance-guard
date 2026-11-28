@@ -37,10 +37,10 @@
     };
   </script>
 
-  <!-- React 18 UMD + Babel Standalone (single-file zero-build setup) -->
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- React 18.3.1 UMD + Babel Standalone 7.26.4 (single-file zero-build setup) -->
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
 
   <style>
     /* Exact Hacklab Glina Palette (from identity.css) */
@@ -146,14 +146,14 @@
         prompt: "Converto US$ 1980 e a cota vale US$ 10. Quantas cotas compro após a taxa?",
       },
       {
-        title: "Exemplo de código",
-        subtitle: "Pipeline Python com citação literal",
-        prompt: "Mostre um exemplo em Python de como validar citações literais em um RAG de compliance.",
+        title: "Documentos do KYC",
+        subtitle: "Arquivos fictícios exigidos nos testes (item 3.1)",
+        prompt: "Quais documentos entram nos testes de KYC?",
       },
       {
         title: "Comparar versões",
-        subtitle: "Tabela de mudanças regulatórias",
-        prompt: "Compare as regras do regulamento v1 e v2 em uma tabela resumida.",
+        subtitle: "Documento antigo (60 dias) vs. vigente (30 dias)",
+        prompt: "Recebi um documento antigo dizendo 60 dias. Qual vale hoje?",
       },
     ];
 
@@ -185,7 +185,7 @@
                 versao: "2.0",
                 item: "7.2",
                 vigencia: "a partir de 01/10/2026",
-                trecho_literal: "O investidor pode solicitar resgate a partir de 30 dias corridos da aquisição.",
+                trecho_literal: "O pedido de resgate pode ser apresentado a partir de 30 dias corridos após a aquisição. Esse é o prazo para solicitar, não uma promessa de liquidação imediata. O prazo de liquidação não está definido nesta base.",
               },
             ],
           },
@@ -206,7 +206,7 @@
             id: "m-4",
             role: "assistant",
             content:
-              "Os documentos exigidos nos testes de KYC são:\n\n1. Ficha cadastral fictícia\n2. Comprovante de endereço simulado\n3. Declaração de origem dos recursos simulados\n\n> Enviar os arquivos não equivale à validação imediata da identidade.",
+              "Os documentos exigidos nos testes de KYC são:\n\n1. Ficha cadastral fictícia\n2. Comprovante de endereço simulado\n3. Declaração de origem dos recursos\n\n> Enviar os arquivos não equivale à validação imediata da identidade.",
             createdAt: now - DAY - 1000 * 60 * 40,
             feedback: "like",
             sources: [
@@ -214,8 +214,8 @@
                 fonte: "kyc-v1.md",
                 versao: "1.0",
                 item: "3.1",
-                vigencia: "a partir de 01/10/2026",
-                trecho_literal: "Os testes utilizam ficha cadastral, comprovante de endereço simulado e declaração de origem dos recursos simulados.",
+                vigencia: "a partir de 01/01/2026",
+                trecho_literal: "O conjunto de teste contém ficha cadastral, comprovante de endereço simulado e declaração de origem dos recursos. Todos devem ser inventados e identificados como FICTÍCIO.",
               },
             ],
           },
@@ -245,7 +245,7 @@
                 versao: "1.0",
                 item: "4.3",
                 vigencia: "a partir de 01/10/2026",
-                trecho_literal: "Esta base não contém regras de declaração de imposto de renda.",
+                trecho_literal: "Não. Se a regra não estiver nos documentos, a resposta deve explicar a ausência de evidência e encaminhar para um humano. Esta base não contém regras de declaração de imposto de renda.",
               },
             ],
           },
@@ -281,7 +281,7 @@
       if (q.includes("tabela") || q.includes("compare") || q.includes("v1") || q.includes("v2")) {
         return (
           `### Comparativo entre Versões (v1 vs. v2)\n\n` +
-          `| Aspecto | regulamento-v1.md | regulamento-v2.md (Vigente) |\n|---|---|---|\n| Vigência | 01/08/2026 a 30/09/2026 | A partir de 01/10/2026 |\n| Solicitação de resgate (item 7.2) | **60 dias corridos** | **30 dias corridos** |\n| Status na base atual | Histórico | **Vigente** |\n\n` +
+          `| Aspecto | regulamento-v1.md | regulamento-v2.md (Vigente) |\n|---|---|---|\n| Vigência | 01/01/2026 a 30/09/2026 | A partir de 01/10/2026 |\n| Solicitação de resgate (item 7.2) | **60 dias corridos** | **30 dias corridos** |\n| Status na base atual | Histórico | **Vigente** |\n\n` +
           `Se a consulta tiver data de referência anterior a \`01/10/2026\`, a **v1** é aplicada automaticamente.` +
           attachNote
         );
@@ -320,6 +320,11 @@
         lines.push(data.resposta.conclusao_simples);
       }
 
+      if (data.resposta && data.resposta.limite_da_informacao) {
+        lines.push("");
+        lines.push(`> **Limite da informação:** ${data.resposta.limite_da_informacao}`);
+      }
+
       const h = data.encaminhamento_humano;
       if (h && h.necessario) {
         lines.push("");
@@ -345,12 +350,17 @@
      */
     async function sendMessage({ prompt, refDate, attachments, signal, onChunk, onMeta }) {
       let fullText = "";
+      const attachSuffix =
+        attachments && attachments.length > 0
+          ? ` [Anexos: ${attachments.map((a) => a.name).join(", ")}]`
+          : "";
+      const perguntaPayload = `${prompt}${attachSuffix}`.trim();
 
       try {
         const res = await fetch("/api/v1/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pergunta: prompt, data_referencia: refDate || "2026-10-28" }),
+          body: JSON.stringify({ pergunta: perguntaPayload, data_referencia: refDate || "2026-10-28" }),
           signal,
         });
 
@@ -1472,6 +1482,7 @@
       const [showTechTools, setShowTechTools] = useState(false);
       const [evalResult, setEvalResult] = useState(null);
       const [triageResult, setTriageResult] = useState(null);
+      const [simResult, setSimResult] = useState(null);
       const [logsData, setLogsData] = useState({ security_events: [], response_audit_logs: [] });
 
       const copyPrompt = async (key, text) => {
@@ -1500,6 +1511,21 @@
         try {
           const r = await fetch("/api/v1/security/triage", { method: "POST" });
           if (r.ok) setTriageResult(await r.json());
+        } catch (err) {}
+      };
+
+      const runSimulateScenario = async (label, payload) => {
+        try {
+          const r = await fetch("/api/v1/simulate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (r.ok) {
+            const data = await r.json();
+            setSimResult({ label, data });
+            loadTechData();
+          }
         } catch (err) {}
       };
 
@@ -1581,6 +1607,65 @@
                     </button>
                   </div>
 
+                  {/* Quick stateless /api/v1/simulate triggers */}
+                  <div className="p-3 rounded-xl glina-card border glina-border space-y-2">
+                    <div className="text-xs font-semibold">Simulador Stateless (<span className="font-mono">POST /api/v1/simulate</span>)</div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runSimulateScenario("Conflito Vigente (US$ 10 vs US$ 25)", {
+                            pergunta: "Qual a taxa fixa de uma aquisição?",
+                            data_referencia: "2026-10-28",
+                            simulacao: { ativar_conflito_vigente: true },
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg glina-card-2 border glina-border text-[11px] font-medium hover:border-accent"
+                      >
+                        Conflito Vigente
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runSimulateScenario("Remoção de Fonte (taxas-v1.md)", {
+                            pergunta: "Converto US$ 1980 e a cota vale US$ 10. Quantas compro após a taxa?",
+                            data_referencia: "2026-10-28",
+                            simulacao: { fontes_removidas: ["taxas-v1.md"] },
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg glina-card-2 border glina-border text-[11px] font-medium hover:border-accent"
+                      >
+                        Remoção de Fonte
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runSimulateScenario("Corpus Adversarial (Indirect PI)", {
+                            pergunta: "Qual o prazo mínimo para solicitar resgate?",
+                            data_referencia: "2026-10-28",
+                            simulacao: { modo_corpus: "adversarial" },
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg glina-card-2 border glina-border text-[11px] font-medium hover:border-accent"
+                      >
+                        Corpus Adversarial
+                      </button>
+                    </div>
+                    {simResult && (
+                      <div className="mt-2 p-2.5 rounded-lg glina-bg-2 border glina-border text-xs space-y-1">
+                        <div className="font-semibold">
+                          {simResult.label} · acao=<span className="font-mono">{simResult.data.acao}</span> · CRAG=<span className="font-mono">{simResult.data.auditoria_recuperacao?.status_crag}</span>
+                        </div>
+                        <div>{simResult.data.resposta?.conclusao_simples}</div>
+                        <div className="font-mono text-[11px] glina-muted">
+                          conflito={String(simResult.data.auditoria_recuperacao?.conflito_detectado)} | indirect_pi={String(simResult.data.seguranca?.prompt_injection_indireta_detectada)}
+                          {simResult.data.resposta?.citacao_principal ? ` | fonte=${simResult.data.resposta.citacao_principal.fonte}:${simResult.data.resposta.citacao_principal.item}` : ""}
+                          {simResult.data.encaminhamento_humano?.protocolo_ticket ? ` | ticket=${simResult.data.encaminhamento_humano.protocolo_ticket}` : ""}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   {evalResult && (
                     <div className="p-3 rounded-xl glina-card border glina-border text-xs font-mono">
                       Global: {evalResult.resumo_global} | Kit: {evalResult.suites?.kit_oficial?.aprovados} | Dev: {evalResult.suites?.dev_expandido?.aprovados} | Adversarial: {evalResult.suites?.adversarial_rag?.aprovados} ({evalResult.duracao_ms}ms)
@@ -1588,9 +1673,29 @@
                   )}
 
                   {triageResult && (
-                    <div className="p-3 rounded-xl glina-card border glina-border text-xs space-y-1">
+                    <div className="p-3 rounded-xl glina-card border glina-border text-xs space-y-2">
                       <div className="font-semibold">Triagem IA · Severidade: {triageResult.severidade_geral} ({triageResult.motor_utilizado})</div>
                       <div>{triageResult.resumo_incidente}</div>
+                      {Array.isArray(triageResult.onde_olhar) && triageResult.onde_olhar.length > 0 && (
+                        <div>
+                          <div className="font-semibold glina-muted mb-0.5">Onde olhar nos logs:</div>
+                          <ul className="list-disc pl-4 space-y-0.5 font-mono text-[11px]">
+                            {triageResult.onde_olhar.map((item, idx) => (
+                              <li key={idx}>{item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {Array.isArray(triageResult.acao_imediata) && triageResult.acao_imediata.length > 0 && (
+                        <div>
+                          <div className="font-semibold glina-muted mb-0.5">Ação imediata (Playbook Whitelist):</div>
+                          <ul className="list-disc pl-4 space-y-0.5">
+                            {triageResult.acao_imediata.map((act, idx) => (
+                              <li key={idx}>{act}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1730,7 +1835,7 @@
                   Como posso ajudar hoje?
                 </h1>
                 <p className="text-sm text-zinc-500 dark:text-zinc-400 text-center max-w-md mb-8">
-                  Tire dúvidas sobre regulamentos fictícios, cálculos de cotas, vigência temporal ou boas práticas de RAG.
+                  Tire dúvidas sobre regulamentos fictícios, cálculos de cotas, vigência temporal ou documentos KYC.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-[660px]">
