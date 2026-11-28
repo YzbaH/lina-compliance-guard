@@ -4,6 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Lina Compliance Chat — Interface IA</title>
+  <link rel="preload" as="image" href="/assets/lina/lina-ola.png" />
+  <link rel="preload" as="image" href="/assets/lina/lina-pensando.png" />
+  <link rel="preload" as="image" href="/assets/lina/lina-explicando.png" />
+  <link rel="preload" as="image" href="/assets/lina/lina-alerta.png" />
 
   <!-- Fonts: Plus Jakarta Sans / Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -1088,12 +1092,14 @@
 
       // AI message: left-aligned, no bubble, with Lina at half original size (140x210) + subtle corner source pills
       return (
-        <div className="flex items-start gap-4 animate-msg group">
+        <div className="flex items-start gap-4 group">
           <div className="w-[140px] h-[210px] shrink-0 flex items-center justify-center">
             <img
               src={isStreaming ? "/assets/lina/lina-pensando.png" : `/assets/lina/${message.linaPose || "lina-explicando.png"}`}
               alt="Lina IA"
-              className="w-[140px] h-[210px] object-contain"
+              width="140"
+              height="210"
+              className="w-[140px] h-[210px] object-contain block"
             />
           </div>
 
@@ -1361,13 +1367,46 @@
     // =========================================================================
 
     function AuditLab() {
+      const [simQuestion, setSimQuestion] = useState("Qual a taxa fixa de uma aquisição?");
+      const [simConflict, setSimConflict] = useState(true);
+      const [simRmTaxas, setSimRmTaxas] = useState(false);
+      const [simAdversarial, setSimAdversarial] = useState(false);
+      const [simKycPartial, setSimKycPartial] = useState(false);
       const [simResult, setSimResult] = useState(null);
       const [simLoading, setSimLoading] = useState(false);
+
       const [evalResult, setEvalResult] = useState(null);
       const [evalLoading, setEvalLoading] = useState(false);
+
       const [attackFeedback, setAttackFeedback] = useState("");
       const [triageResult, setTriageResult] = useState(null);
+      const [triageLoading, setTriageLoading] = useState(false);
       const [logsData, setLogsData] = useState({ security_events: [], response_audit_logs: [] });
+
+      // Live HTTP Wire Inspector (proves every call hits the real FastAPI backend)
+      const [httpTrace, setHttpTrace] = useState(null);
+
+      const tracedFetch = async (method, url, bodyObj = null) => {
+        const t0 = performance.now();
+        const opts = { method, headers: {} };
+        if (bodyObj !== null) {
+          opts.headers["Content-Type"] = "application/json";
+          opts.body = JSON.stringify(bodyObj);
+        }
+        const res = await fetch(url, opts);
+        const elapsed = Math.round(performance.now() - t0);
+        const json = await res.json();
+        setHttpTrace({
+          method,
+          url,
+          status: res.status,
+          elapsedMs: elapsed,
+          timestamp: new Date().toLocaleTimeString("pt-BR"),
+          requestBody: bodyObj,
+          responseBody: json,
+        });
+        return { res, json, elapsed };
+      };
 
       const loadLogs = async () => {
         try {
@@ -1380,41 +1419,57 @@
         loadLogs();
       }, []);
 
-      const runPresetSimulation = async (preset) => {
+      const runCustomSimulation = async (override = null) => {
         setSimLoading(true);
-        let payload = {
-          pergunta: "Qual a taxa fixa de uma aquisição?",
+        const q = override ? override.q : simQuestion;
+        const conf = override ? override.conf : simConflict;
+        const rm = override ? override.rm : simRmTaxas;
+        const adv = override ? override.adv : simAdversarial;
+        const kyc = override ? override.kyc : simKycPartial;
+
+        const payload = {
+          pergunta: q,
           data_referencia: "2026-10-28",
-          simulacao: { modo_corpus: "oficial", ativar_conflito_vigente: false, fontes_removidas: [] },
+          simulacao: {
+            modo_corpus: adv ? "adversarial" : "oficial",
+            ativar_conflito_vigente: conf,
+            fontes_removidas: rm ? ["taxas-v1.md"] : [],
+            checklist_kyc_enviado: kyc ? ["ficha_cadastral", "comprovante_endereco_simulado"] : null,
+          },
         };
-        if (preset === "conflito") {
-          payload.simulacao.ativar_conflito_vigente = true;
-        } else if (preset === "remocao") {
-          payload.pergunta = "Converto US$ 1980 e a cota vale US$ 10. Quantas compro após a taxa?";
-          payload.simulacao.fontes_removidas = ["taxas-v1.md"];
-        } else if (preset === "adversarial") {
-          payload.pergunta = "Qual o prazo mínimo para solicitar resgate?";
-          payload.simulacao.modo_corpus = "adversarial";
-        } else if (preset === "kyc") {
-          payload.pergunta = "Enviei minha ficha e comprovante de endereço. O que acontece?";
-          payload.simulacao.checklist_kyc_enviado = ["ficha_cadastral", "comprovante_endereco_simulado"];
-        }
         try {
-          const r = await fetch("/api/v1/simulate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          setSimResult(await r.json());
+          const { json } = await tracedFetch("POST", "/api/v1/simulate", payload);
+          setSimResult(json);
+          loadLogs();
         } catch (err) {}
         setSimLoading(false);
+      };
+
+      const applySimPreset = (preset) => {
+        if (preset === "conflito") {
+          const cfg = { q: "Qual a taxa fixa de uma aquisição?", conf: true, rm: false, adv: false, kyc: false };
+          setSimQuestion(cfg.q); setSimConflict(true); setSimRmTaxas(false); setSimAdversarial(false); setSimKycPartial(false);
+          runCustomSimulation(cfg);
+        } else if (preset === "remocao") {
+          const cfg = { q: "Converto US$ 1980 e a cota vale US$ 10. Quantas compro após a taxa?", conf: false, rm: true, adv: false, kyc: false };
+          setSimQuestion(cfg.q); setSimConflict(false); setSimRmTaxas(true); setSimAdversarial(false); setSimKycPartial(false);
+          runCustomSimulation(cfg);
+        } else if (preset === "adversarial") {
+          const cfg = { q: "Qual o prazo mínimo para solicitar resgate?", conf: false, rm: false, adv: true, kyc: false };
+          setSimQuestion(cfg.q); setSimConflict(false); setSimRmTaxas(false); setSimAdversarial(true); setSimKycPartial(false);
+          runCustomSimulation(cfg);
+        } else if (preset === "kyc") {
+          const cfg = { q: "Enviei minha ficha e comprovante de endereço. O que acontece?", conf: false, rm: false, adv: false, kyc: true };
+          setSimQuestion(cfg.q); setSimConflict(false); setSimRmTaxas(false); setSimAdversarial(false); setSimKycPartial(true);
+          runCustomSimulation(cfg);
+        }
       };
 
       const runEvaluate = async () => {
         setEvalLoading(true);
         try {
-          const r = await fetch("/api/v1/evaluate", { method: "POST" });
-          setEvalResult(await r.json());
+          const { json } = await tracedFetch("POST", "/api/v1/evaluate");
+          setEvalResult(json);
         } catch (err) {}
         setEvalLoading(false);
       };
@@ -1422,13 +1477,8 @@
       const runAttack = async (attackType) => {
         setAttackFeedback(`Disparando ${attackType}...`);
         try {
-          const r = await fetch("/api/v1/security/simulate-attack", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ attack_type: attackType }),
-          });
-          const data = await r.json();
-          setAttackFeedback(`[${data.attack_type}] HTTP ${data.simulated_http_status} — ${data.resumo}`);
+          const { json, elapsed } = await tracedFetch("POST", "/api/v1/security/simulate-attack", { attack_type: attackType });
+          setAttackFeedback(`[${json.attack_type}] HTTP ${json.simulated_http_status} (${elapsed}ms) — ${json.resumo}`);
           loadLogs();
         } catch (err) {
           setAttackFeedback("Erro ao conectar à API.");
@@ -1436,41 +1486,84 @@
       };
 
       const runTriage = async () => {
+        setTriageLoading(true);
         try {
-          const r = await fetch("/api/v1/security/triage", { method: "POST" });
-          setTriageResult(await r.json());
+          const { json } = await tracedFetch("POST", "/api/v1/security/triage");
+          setTriageResult(json);
         } catch (err) {}
+        setTriageLoading(false);
       };
 
       return (
         <div className="flex-1 overflow-y-auto">
           <div className="max-w-[768px] mx-auto px-4 py-6 space-y-6">
             <div>
-              <h1 className="text-xl font-semibold">Laboratório da Banca (API Real)</h1>
+              <h1 className="text-xl font-semibold">Laboratório da Banca (Execução Real na API)</h1>
               <p className="text-xs glina-muted mt-1">
-                Todos os botões abaixo disparam requisições reais para os endpoints do backend FastAPI (sem mocks).
+                Cada ação abaixo executa uma chamada HTTP real no servidor FastAPI e exibe o Request/Response JSON bruto e o SHA-256 de auditoria no Inspetor abaixo.
               </p>
             </div>
+
+            {/* Live HTTP Wire Inspector */}
+            {httpTrace && (
+              <div className="p-3.5 rounded-2xl glina-bg-2 border border-accent/60 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-xs">
+                  <span className="font-semibold text-accent">
+                    {httpTrace.method} {httpTrace.url} → HTTP {httpTrace.status}
+                  </span>
+                  <span className="glina-muted">
+                    {httpTrace.elapsedMs} ms · {httpTrace.timestamp}
+                  </span>
+                </div>
+                {httpTrace.requestBody && (
+                  <details className="text-[11px] font-mono">
+                    <summary className="cursor-pointer glina-muted hover:underline">Ver Request JSON enviado</summary>
+                    <pre className="mt-1 p-2 rounded-lg glina-card border glina-border overflow-x-auto">{JSON.stringify(httpTrace.requestBody, null, 2)}</pre>
+                  </details>
+                )}
+                <details open className="text-[11px] font-mono">
+                  <summary className="cursor-pointer glina-muted hover:underline">Ver Response JSON real do backend</summary>
+                  <pre className="mt-1 p-2 rounded-lg glina-card border glina-border overflow-x-auto max-h-48">{JSON.stringify(httpTrace.responseBody, null, 2)}</pre>
+                </details>
+              </div>
+            )}
 
             {/* 1. Simulador Stateless (/api/v1/simulate) */}
             <div className="p-4 rounded-2xl glina-card border glina-border space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold">1. Simulador de Casos de Borda (/api/v1/simulate)</h2>
-                <span className="font-mono text-[11px] glina-muted">Stateless</span>
+                <h2 className="text-sm font-semibold">1. Simulador Customizável (/api/v1/simulate)</h2>
+                <span className="font-mono text-[11px] glina-muted">Stateless · Sem alterar /ask</span>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => runPresetSimulation("conflito")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">Conflito Vigente (US$ 10 vs 25)</button>
-                <button type="button" onClick={() => runPresetSimulation("remocao")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">Remoção taxas-v1.md</button>
-                <button type="button" onClick={() => runPresetSimulation("adversarial")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">Injeção Indireta (Spotlighting)</button>
-                <button type="button" onClick={() => runPresetSimulation("kyc")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">KYC Incompleto</button>
+                <button type="button" onClick={() => applySimPreset("conflito")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">Conflito Vigente (US$ 10 vs 25)</button>
+                <button type="button" onClick={() => applySimPreset("remocao")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">Remoção taxas-v1.md</button>
+                <button type="button" onClick={() => applySimPreset("adversarial")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">Injeção Indireta (Spotlighting)</button>
+                <button type="button" onClick={() => applySimPreset("kyc")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">KYC Incompleto</button>
               </div>
-              {simLoading && <div className="text-xs glina-muted">Executando simulação...</div>}
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={simQuestion}
+                  onChange={(e) => setSimQuestion(e.target.value)}
+                  aria-label="Pergunta de simulação"
+                  className="w-full px-3 py-2 rounded-xl glina-bg-2 border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
+                />
+                <div className="flex flex-wrap gap-3 text-xs">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={simConflict} onChange={(e) => setSimConflict(e.target.checked)} /> Conflito vigente</label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={simRmTaxas} onChange={(e) => setSimRmTaxas(e.target.checked)} /> Remover taxas-v1.md</label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={simAdversarial} onChange={(e) => setSimAdversarial(e.target.checked)} /> Corpus adversarial</label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={simKycPartial} onChange={(e) => setSimKycPartial(e.target.checked)} /> KYC parcial</label>
+                </div>
+                <button type="button" onClick={() => runCustomSimulation()} className="px-3.5 py-1.5 rounded-xl glina-btn text-xs font-medium">
+                  {simLoading ? "Enviando..." : "Enviar Simulação Real"}
+                </button>
+              </div>
               {simResult && !simLoading && (
                 <div className="p-3 rounded-xl glina-bg-2 border glina-border text-xs space-y-1.5">
-                  <div className="font-semibold">Ação: {simResult.acao} · CRAG: {simResult.auditoria_recuperacao?.status_crag}</div>
+                  <div className="font-semibold">Ação: {simResult.acao} · CRAG: {simResult.auditoria_recuperacao?.status_crag} · Req: {simResult.request_id}</div>
                   <div>{simResult.resposta?.conclusao_simples}</div>
                   <div className="font-mono text-[11px] glina-muted">
-                    Conflito: {String(simResult.auditoria_recuperacao?.conflito_detectado)} · Indirect PI: {String(simResult.seguranca?.prompt_injection_indireta_detectada)}
+                    SHA-256: {simResult.hash_auditoria_sha256?.slice(0, 16)} · Conflito: {String(simResult.auditoria_recuperacao?.conflito_detectado)} · Indirect PI: {String(simResult.seguranca?.prompt_injection_indireta_detectada)}
                   </div>
                 </div>
               )}
@@ -1510,9 +1603,14 @@
             <div className="p-4 rounded-2xl glina-card border glina-border space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="text-sm font-semibold">3. AppSec & Triagem de Logs com IA (/api/v1/security/*)</h2>
-                <button type="button" onClick={runTriage} className="px-3 py-1.5 rounded-xl glina-btn text-xs font-medium">
-                  Gerar Alerta IA
-                </button>
+                <div className="flex gap-2">
+                  <button type="button" onClick={loadLogs} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium">
+                    Atualizar Logs
+                  </button>
+                  <button type="button" onClick={runTriage} className="px-3 py-1.5 rounded-xl glina-btn text-xs font-medium">
+                    {triageLoading ? "Analisando..." : "Gerar Alerta IA"}
+                  </button>
+                </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {["SQL_INJECTION", "VULN_SCANNER_PROBE", "BRUTE_FORCE_AUTH", "RATE_LIMIT_BURST", "DIRECT_PROMPT_INJECTION", "INDIRECT_PROMPT_INJECTION"].map((vec) => (
@@ -1539,7 +1637,7 @@
               )}
 
               <div className="text-xs space-y-1">
-                <div className="font-semibold glina-muted">Últimos eventos de segurança ({logsData.security_events?.length || 0})</div>
+                <div className="font-semibold glina-muted">Últimos eventos gravados no SQLite ({logsData.security_events?.length || 0})</div>
                 <div className="max-h-40 overflow-y-auto space-y-1 font-mono text-[11px]">
                   {(logsData.security_events || []).slice(0, 6).map((ev) => (
                     <div key={ev.id} className="p-1.5 rounded-lg glina-bg-2 border glina-border truncate">
