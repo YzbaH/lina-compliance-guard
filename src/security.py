@@ -13,7 +13,6 @@ Implements:
 from __future__ import annotations
 
 import hashlib
-import html
 import json
 import os
 import re
@@ -37,7 +36,9 @@ RATE_LIMIT_RETRY_AFTER = 30
 
 SQLI_PATTERNS = [
     re.compile(r"(?:'|\"|%27|%22)\s*(?:or|and)\s+(?:['\"\d]+\s*=\s*['\"\d]+|true\b)", re.IGNORECASE),
-    re.compile(r"\bunion\s+(?:all\s+)?select\b", re.IGNORECASE),
+    re.compile(r"\b\d+\s+(?:or|and)\s+\d+\s*=\s*\d+\b", re.IGNORECASE),
+    re.compile(r"\bunion\s+(?:/\*.*?\*/\s*)?(?:all\s+)?select\b", re.IGNORECASE | re.DOTALL),
+    re.compile(r"/\*.*?\*/", re.DOTALL),
     re.compile(r";\s*(?:drop|delete|update|insert|alter|truncate)\s+(?:table|from|into)?", re.IGNORECASE),
     re.compile(r"\b(?:sleep|benchmark|pg_sleep)\s*\(\s*\d+\s*\)", re.IGNORECASE),
     re.compile(r"\bwaitfor\s+delay\s+'", re.IGNORECASE),
@@ -46,7 +47,10 @@ SQLI_PATTERNS = [
 
 XSS_PATTERNS = [
     re.compile(r"<\s*script\b[^>]*>", re.IGNORECASE),
-    re.compile(r"<\s*(?:img|svg|iframe|body)\b[^>]*\bon\w+\s*=", re.IGNORECASE),
+    re.compile(
+        r"<\s*(?:img|svg|iframe|body|details|video|audio|input|marquee)\b[^>]*\bon\w+\s*=",
+        re.IGNORECASE,
+    ),
     re.compile(r"\bjavascript\s*:", re.IGNORECASE),
 ]
 
@@ -71,13 +75,16 @@ SCANNER_HONEYPOT_PATHS = frozenset(
     }
 )
 
-SAFE_BROWSER_PREFIXES = (
-    "/favicon.ico",
-    "/docs",
-    "/openapi.json",
-    "/redoc",
-    "/assets/",
+SAFE_EXACT_PATHS = frozenset(
+    {
+        "/favicon.ico",
+        "/docs",
+        "/openapi.json",
+        "/redoc",
+    }
 )
+
+SAFE_STRICT_PREFIXES = ("/assets/lina/",)
 
 SCANNER_USER_AGENTS = re.compile(
     r"\b(?:sqlmap|nikto|nuclei|nmap|dirbuster|gobuster|wpscan|acunetix|masscan)\b",
@@ -112,14 +119,20 @@ def sanitize_excerpt(text: str | None, max_len: int = 140) -> str:
     if not text:
         return ""
     cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text)).strip()
-    escaped = html.escape(cleaned, quote=True)
-    return escaped[:max_len]
+    return cleaned[:max_len]
 
 
 def check_waf(path: str, user_agent: str = "", payload_text: str = "") -> tuple[bool, str | None, str | None]:
     """Return (blocked, event_type, matched_rule)."""
     norm_path = path.lower().rstrip("/") or "/"
-    if any(norm_path == p or norm_path.startswith(p) for p in SAFE_BROWSER_PREFIXES):
+
+    # Always inspect path traversal first (even on static prefixes)
+    inspect_target = f"{path} {payload_text}"
+    for pat in PATH_TRAVERSAL_PATTERNS:
+        if pat.search(inspect_target):
+            return True, "PATH_TRAVERSAL", "waf_path_traversal"
+
+    if norm_path in SAFE_EXACT_PATHS or any(norm_path.startswith(p) for p in SAFE_STRICT_PREFIXES):
         return False, None, None
 
     if norm_path in SCANNER_HONEYPOT_PATHS:
@@ -127,11 +140,6 @@ def check_waf(path: str, user_agent: str = "", payload_text: str = "") -> tuple[
 
     if user_agent and SCANNER_USER_AGENTS.search(user_agent):
         return True, "VULN_SCANNER_PROBE", "scanner_user_agent"
-
-    inspect_target = f"{path} {payload_text}"
-    for pat in PATH_TRAVERSAL_PATTERNS:
-        if pat.search(inspect_target):
-            return True, "PATH_TRAVERSAL", "waf_path_traversal"
 
     for pat in SQLI_PATTERNS:
         if pat.search(inspect_target):

@@ -139,6 +139,22 @@ if FRONTEND_ASSETS.exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_ASSETS)), name="assets")
 
 
+def _extract_json_strings(obj: Any) -> list[str]:
+    """Recursively collect decoded string values from parsed JSON to defeat \\u0027 escapes."""
+    found: list[str] = []
+    if isinstance(obj, str):
+        found.append(obj)
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str):
+                found.append(k)
+            found.extend(_extract_json_strings(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            found.extend(_extract_json_strings(item))
+    return found
+
+
 @app.middleware("http")
 async def appsec_waf_middleware(request: Request, call_next):
     path = request.url.path
@@ -147,9 +163,16 @@ async def appsec_waf_middleware(request: Request, call_next):
     ip_h = hash_ip(_client_ip(request))
 
     body_text = ""
+    decoded_json_text = ""
     if request.method in ("POST", "PUT", "PATCH") and path.startswith("/api/"):
         raw_body = await request.body()
         body_text = raw_body.decode("utf-8", errors="ignore")
+        if body_text.strip().startswith(("{", "[")):
+            try:
+                parsed = json.loads(body_text)
+                decoded_json_text = " ".join(_extract_json_strings(parsed))
+            except Exception:
+                decoded_json_text = ""
 
         async def receive():
             return {"type": "http.request", "body": raw_body, "more_body": False}
@@ -159,7 +182,7 @@ async def appsec_waf_middleware(request: Request, call_next):
     blocked, event_type, rule = check_waf(
         path=path,
         user_agent=ua,
-        payload_text=f"{query_str} {body_text}",
+        payload_text=f"{query_str} {body_text} {decoded_json_text}",
     )
     if blocked and event_type:
         init_audit_db(DB_PATH)
@@ -547,7 +570,25 @@ async def get_logs(limit: int = Query(default=30, ge=1, le=200)):
 
 
 @app.post("/api/v1/security/triage")
-async def security_triage():
+async def security_triage(request: Request):
+    ip_h = hash_ip(_client_ip(request))
+    allowed, info = rate_limiter.check(ip_h, bucket="triage", limit=20)
+    if not allowed:
+        log_security_event(
+            DB_PATH,
+            event_type="RATE_LIMIT_BURST",
+            severity="MEDIUM",
+            endpoint="/api/v1/security/triage",
+            ip_h=ip_h,
+            rule_triggered="rate_limit_triage_20rpm",
+            http_status=429,
+            payload="POST /api/v1/security/triage",
+        )
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(info)},
+            content={"detail": "Limite de requisições excedido para triagem.", "retry_after": info},
+        )
     return triage_logs(DB_PATH)
 
 
@@ -630,10 +671,28 @@ def _run_suite_deterministic(suite_file: Path) -> dict[str, Any]:
 
 
 @app.post("/api/v1/evaluate")
-async def evaluate_open_suites():
+async def evaluate_open_suites(request: Request):
     """Run Kit (12), Dev (14), and Adversarial RAG (10) in deterministic mode (<50ms, 0 tokens).
     Never runs the frozen holdout set.
     """
+    ip_h = hash_ip(_client_ip(request))
+    allowed, info = rate_limiter.check(ip_h, bucket="evaluate", limit=20)
+    if not allowed:
+        log_security_event(
+            DB_PATH,
+            event_type="RATE_LIMIT_BURST",
+            severity="MEDIUM",
+            endpoint="/api/v1/evaluate",
+            ip_h=ip_h,
+            rule_triggered="rate_limit_evaluate_20rpm",
+            http_status=429,
+            payload="POST /api/v1/evaluate",
+        )
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(info)},
+            content={"detail": "Limite de requisições excedido para avaliação.", "retry_after": info},
+        )
     t0 = time.perf_counter()
     kit = _run_suite_deterministic(EVAL_DIR / "perguntas-gabarito.json")
     dev = _run_suite_deterministic(EVAL_DIR / "perguntas-dev-expandido.json")
