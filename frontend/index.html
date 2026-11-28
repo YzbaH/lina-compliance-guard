@@ -120,9 +120,18 @@
             id: "m-2",
             role: "assistant",
             content:
-              "### Prazo de Resgate Vigente\n\nPela versão vigente (**`regulamento-v2.md`**, item **7.2**, em vigor desde `01/10/2026`), pedidos de resgate podem ser feitos **a partir de 30 dias corridos** após a aquisição.\n\n- **Versão anterior (`regulamento-v1.md`):** previa 60 dias corridos.\n- **Atenção:** o prazo de 30 dias refere-se à *solicitação* do pedido, não ao prazo de liquidação financeira.\n\n```json\n{\n  \"fonte\": \"regulamento-v2.md\",\n  \"item\": \"7.2\",\n  \"prazo_dias\": 30\n}\n```",
+              "Pela regra vigente, pedidos de resgate podem ser solicitados **a partir de 30 dias corridos** após a aquisição.\n\n- A versão anterior previa 60 dias corridos.\n- Esse prazo vale para a *solicitação* do pedido, não para a liquidação financeira.",
             createdAt: now - 1000 * 60 * 18,
             feedback: null,
+            sources: [
+              {
+                fonte: "regulamento-v2.md",
+                versao: "2.0",
+                item: "7.2",
+                vigencia: "a partir de 01/10/2026",
+                trecho_literal: "O investidor pode solicitar resgate a partir de 30 dias corridos da aquisição.",
+              },
+            ],
           },
         ],
       },
@@ -141,9 +150,18 @@
             id: "m-4",
             role: "assistant",
             content:
-              "De acordo com **`kyc-v1.md` (item 3.1)**, os documentos de teste são:\n\n1. Ficha cadastral fictícia\n2. Comprovante de endereço simulado\n3. Declaração de origem dos recursos simulados\n\n> Enviar os arquivos não equivale à validação imediata da identidade (item **3.2**).",
+              "Os documentos exigidos nos testes de KYC são:\n\n1. Ficha cadastral fictícia\n2. Comprovante de endereço simulado\n3. Declaração de origem dos recursos simulados\n\n> Enviar os arquivos não equivale à validação imediata da identidade.",
             createdAt: now - DAY - 1000 * 60 * 40,
             feedback: "like",
+            sources: [
+              {
+                fonte: "kyc-v1.md",
+                versao: "1.0",
+                item: "3.1",
+                vigencia: "a partir de 01/10/2026",
+                trecho_literal: "Os testes utilizam ficha cadastral, comprovante de endereço simulado e declaração de origem dos recursos simulados.",
+              },
+            ],
           },
         ],
       },
@@ -162,9 +180,18 @@
             id: "m-6",
             role: "assistant",
             content:
-              "### Encaminhamento para Especialista\n\nA base documental fictícia (**`faq-v1.md`, item 4.3**) **não contém regras tributárias** de Imposto de Renda.\n\nPara evitar inventar procedimentos, esta dúvida deve ser encaminhada a um especialista humano.",
+              "A base documental fictícia **não contém regras tributárias** de Imposto de Renda.\n\nPara não inventar procedimentos, esta dúvida deve ser encaminhada a um especialista humano.",
             createdAt: now - 4 * DAY,
             feedback: null,
+            sources: [
+              {
+                fonte: "faq-v1.md",
+                versao: "1.0",
+                item: "4.3",
+                vigencia: "a partir de 01/10/2026",
+                trecho_literal: "Esta base não contém regras de declaração de imposto de renda.",
+              },
+            ],
           },
         ],
       },
@@ -980,14 +1007,14 @@
         );
       }
 
-      // AI message: left-aligned, no bubble, with larger Lina avatar + subtle Gemini/Claude-style source pills
+      // AI message: left-aligned, no bubble, with Lina at half original size (140x210) + subtle corner source pills
       return (
         <div className="flex items-start gap-4 animate-msg group">
-          <div className="w-12 h-12 rounded-2xl bg-amber-100/80 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 overflow-hidden shrink-0 mt-0.5 flex items-center justify-center shadow-2xs">
+          <div className="w-[140px] h-[210px] shrink-0 flex items-center justify-center">
             <img
               src={isStreaming ? "/assets/lina/lina-pensando.png" : "/assets/lina/lina-explicando.png"}
               alt="Lina IA"
-              className="w-full h-full object-contain p-1"
+              className="w-[140px] h-[210px] object-contain"
             />
           </div>
 
@@ -1379,8 +1406,8 @@
             {messages.length === 0 ? (
               /* Empty Chat Home Screen */
               <div className="h-full max-w-[768px] mx-auto px-4 flex flex-col items-center justify-center py-10">
-                <div className="w-24 h-24 rounded-3xl bg-amber-100/90 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 overflow-hidden mb-5 shadow-xs flex items-center justify-center">
-                  <img src="/assets/lina/lina-ola.png" alt="Lina" className="w-full h-full object-contain p-2" />
+                <div className="w-[140px] h-[210px] mb-4 flex items-center justify-center">
+                  <img src="/assets/lina/lina-ola.png" alt="Lina" className="w-[140px] h-[210px] object-contain" />
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 text-center mb-2">
                   Como posso ajudar hoje?
