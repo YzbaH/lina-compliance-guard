@@ -19,3 +19,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+AVISO DE PROPRIEDADE INTELECTUAL E REGIME DO CONCURSO
+(Edital nº 01/2026 — Hacklab Glina)
+
+1. Submissão sob MIT na fase de avaliação:
+   Este código-fonte é disponibilizado em repositório público sob a licença
+   MIT acima durante a etapa de submissão e avaliação técnica prevista no
+   item 9.2-A do Edital nº 01/2026 - Hacklab Glina.
+
+2. Cessão Exclusiva em caso de Premiação (Itens 12.1, 13.1 e 13.8):
+   Observada a regra do item 13.1 do Edital nº 01/2026 - Hacklab Glina, caso a
+   equipe figure entre as 3 (três) primeiras colocadas (item 12.1), cada
+   integrante cede e transfere à GLINA BRASIL LTDA. e às sociedades de seu
+   grupo econômico, de forma total, definitiva, irrevogável, irretratável,
+   exclusiva e universal, todos os direitos patrimoniais de autor, os direitos
+   sobre programa de computador e os demais direitos de propriedade intelectual
+   relativos à Solução e a seus elementos, aplicando-se ainda as restrições de
+   divulgação e eventual transferência ou privatização do repositório previstas
+   no item 13.8 do Edital.
+
+3. Equipes Não Premiadas (Item 13.1-A):
+   Caso a equipe não figure entre as 3 (três) melhores colocações, aplica-se o
+   disposto no item 13.1-A do Edital, outorgando-se à GLINA BRASIL LTDA. e às
+   sociedades de seu grupo econômico licença não exclusiva, gratuita, mundial,
+   irrevogável e por prazo indeterminado para usar, reproduzir, adaptar e
+   explorar economicamente a Solução, mantendo os autores a titularidade dos
+   direitos patrimoniais sobre ela.
+
+4. Terceiros e Ativos Oficiais do Evento (Itens 9.5 e 13.5):
+   Bibliotecas de terceiros (Python e CDNs) permanecem regidas por suas
+   respectivas licenças declaradas no README.md. As 4 imagens da personagem
+   Lina (frontend/assets/lina/) pertencem ao Kit oficial do Hacklab Glina 2026
+   e são utilizadas exclusivamente com autorização para o Evento.
