@@ -27,6 +27,22 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+
+def _load_dotenv_if_present() -> None:
+    """Load key=value pairs from project .env using stdlib only (no python-dotenv needed)."""
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_dotenv_if_present()
+
 from src.engine import (
     BASE_DIR,
     DEFAULT_REFERENCE_DATE,
