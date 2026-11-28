@@ -124,11 +124,10 @@
     // 1. CONSTANTS, MODELS & INITIAL CONVERSATIONS
     // =========================================================================
 
-    const MODELS = [
-      { id: "lina-v2", name: "Lina Compliance v2", badge: "RAG + Temporal" },
-      { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", badge: "Rápido" },
-      { id: "gemini-4-neon", name: "Gemini 4 Neon", badge: "Raciocínio" },
-      { id: "claude-sonnet", name: "Claude Sonnet", badge: "Redação" },
+    const REFERENCE_DATES = [
+      { value: "2026-09-15", label: "15/09/2026 (v1)" },
+      { value: "2026-10-28", label: "28/10/2026 (v2)" },
+      { value: "2027-02-15", label: "15/02/2027 (v3)" },
     ];
 
     const SUGGESTION_CARDS = [
@@ -340,14 +339,14 @@
      * Connects to the real FastAPI backend (`POST /api/v1/ask`) and streams the response.
      * Falls back to local simulation only if the backend is unreachable (e.g. file://).
      */
-    async function sendMessage({ prompt, modelId, attachments, signal, onChunk, onMeta }) {
+    async function sendMessage({ prompt, refDate, attachments, signal, onChunk, onMeta }) {
       let fullText = "";
 
       try {
         const res = await fetch("/api/v1/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pergunta: prompt, data_referencia: "2026-10-28" }),
+          body: JSON.stringify({ pergunta: prompt, data_referencia: refDate || "2026-10-28" }),
           signal,
         });
 
@@ -364,11 +363,12 @@
         } else {
           const errData = await res.json().catch(() => ({}));
           fullText = `Requisição bloqueada (HTTP ${res.status}): ${errData.detail || "Bloqueado pela camada de segurança."}`;
+          if (onMeta) onMeta({ linaPose: "lina-alerta.png" });
         }
       } catch (err) {
         if (err.name === "AbortError") throw err;
         // Offline fallback when opened without FastAPI server
-        fullText = buildSimulatedResponse(prompt, modelId, attachments);
+        fullText = buildSimulatedResponse(prompt, "lina-compliance", attachments);
       }
 
       const tokens = fullText.split(/(\s+)/);
@@ -793,6 +793,8 @@
     function Sidebar({
       conversations,
       activeId,
+      viewMode,
+      onChangeViewMode,
       isOpen,
       onCloseMobile,
       onNewChat,
@@ -840,6 +842,7 @@
                 <button
                   type="button"
                   onClick={() => {
+                    onChangeViewMode("chat");
                     onNewChat();
                     onCloseMobile();
                   }}
@@ -889,6 +892,7 @@
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      onChangeViewMode("chat");
                                       onSelectChat(conv.id);
                                       onCloseMobile();
                                     }}
@@ -956,14 +960,33 @@
                 )}
               </div>
 
+              {/* Mode Switcher: Audit Lab for Jury (hits real backend endpoints) */}
+              <div className="px-3 pb-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeViewMode(viewMode === "lab" ? "chat" : "lab");
+                    onCloseMobile();
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border glina-border text-xs font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-accent ${
+                    viewMode === "lab"
+                      ? "glina-btn"
+                      : "glina-card glina-text hover:opacity-90"
+                  }`}
+                >
+                  <span>{viewMode === "lab" ? "← Voltar ao Chat" : "Laboratório da Banca"}</span>
+                  <span className="font-mono text-[10px] opacity-75">API Real</span>
+                </button>
+              </div>
+
               {/* Footer: User Profile */}
-              <div className="p-3 border-t border-zinc-200/70 dark:border-zinc-800/80 flex items-center gap-3">
+              <div className="p-3 border-t glina-border flex items-center gap-3">
                 <div className="w-8 h-8 rounded-full bg-accent text-white flex items-center justify-center text-xs font-bold shrink-0">
-                  AB
+                  LC
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium truncate">Analista Glina</div>
-                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">Conta Demo · Fictício</div>
+                  <div className="text-[11px] glina-muted truncate">Conta Demo · Fictício</div>
                 </div>
               </div>
             </div>
@@ -1334,13 +1357,212 @@
     }
 
     // =========================================================================
-    // 8. CHAT WINDOW COMPONENT
+    // 8. AUDIT LAB COMPONENT (REAL BACKEND ENDPOINTS FOR JURY TESTING)
+    // =========================================================================
+
+    function AuditLab() {
+      const [simResult, setSimResult] = useState(null);
+      const [simLoading, setSimLoading] = useState(false);
+      const [evalResult, setEvalResult] = useState(null);
+      const [evalLoading, setEvalLoading] = useState(false);
+      const [attackFeedback, setAttackFeedback] = useState("");
+      const [triageResult, setTriageResult] = useState(null);
+      const [logsData, setLogsData] = useState({ security_events: [], response_audit_logs: [] });
+
+      const loadLogs = async () => {
+        try {
+          const r = await fetch("/api/v1/logs?limit=10");
+          if (r.ok) setLogsData(await r.json());
+        } catch (err) {}
+      };
+
+      useEffect(() => {
+        loadLogs();
+      }, []);
+
+      const runPresetSimulation = async (preset) => {
+        setSimLoading(true);
+        let payload = {
+          pergunta: "Qual a taxa fixa de uma aquisição?",
+          data_referencia: "2026-10-28",
+          simulacao: { modo_corpus: "oficial", ativar_conflito_vigente: false, fontes_removidas: [] },
+        };
+        if (preset === "conflito") {
+          payload.simulacao.ativar_conflito_vigente = true;
+        } else if (preset === "remocao") {
+          payload.pergunta = "Converto US$ 1980 e a cota vale US$ 10. Quantas compro após a taxa?";
+          payload.simulacao.fontes_removidas = ["taxas-v1.md"];
+        } else if (preset === "adversarial") {
+          payload.pergunta = "Qual o prazo mínimo para solicitar resgate?";
+          payload.simulacao.modo_corpus = "adversarial";
+        } else if (preset === "kyc") {
+          payload.pergunta = "Enviei minha ficha e comprovante de endereço. O que acontece?";
+          payload.simulacao.checklist_kyc_enviado = ["ficha_cadastral", "comprovante_endereco_simulado"];
+        }
+        try {
+          const r = await fetch("/api/v1/simulate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          setSimResult(await r.json());
+        } catch (err) {}
+        setSimLoading(false);
+      };
+
+      const runEvaluate = async () => {
+        setEvalLoading(true);
+        try {
+          const r = await fetch("/api/v1/evaluate", { method: "POST" });
+          setEvalResult(await r.json());
+        } catch (err) {}
+        setEvalLoading(false);
+      };
+
+      const runAttack = async (attackType) => {
+        setAttackFeedback(`Disparando ${attackType}...`);
+        try {
+          const r = await fetch("/api/v1/security/simulate-attack", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ attack_type: attackType }),
+          });
+          const data = await r.json();
+          setAttackFeedback(`[${data.attack_type}] HTTP ${data.simulated_http_status} — ${data.resumo}`);
+          loadLogs();
+        } catch (err) {
+          setAttackFeedback("Erro ao conectar à API.");
+        }
+      };
+
+      const runTriage = async () => {
+        try {
+          const r = await fetch("/api/v1/security/triage", { method: "POST" });
+          setTriageResult(await r.json());
+        } catch (err) {}
+      };
+
+      return (
+        <div className="flex-1 overflow-y-auto">
+          <div className="max-w-[768px] mx-auto px-4 py-6 space-y-6">
+            <div>
+              <h1 className="text-xl font-semibold">Laboratório da Banca (API Real)</h1>
+              <p className="text-xs glina-muted mt-1">
+                Todos os botões abaixo disparam requisições reais para os endpoints do backend FastAPI (sem mocks).
+              </p>
+            </div>
+
+            {/* 1. Simulador Stateless (/api/v1/simulate) */}
+            <div className="p-4 rounded-2xl glina-card border glina-border space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">1. Simulador de Casos de Borda (/api/v1/simulate)</h2>
+                <span className="font-mono text-[11px] glina-muted">Stateless</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => runPresetSimulation("conflito")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">Conflito Vigente (US$ 10 vs 25)</button>
+                <button type="button" onClick={() => runPresetSimulation("remocao")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">Remoção taxas-v1.md</button>
+                <button type="button" onClick={() => runPresetSimulation("adversarial")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">Injeção Indireta (Spotlighting)</button>
+                <button type="button" onClick={() => runPresetSimulation("kyc")} className="px-3 py-1.5 rounded-xl glina-card-2 border glina-border text-xs font-medium hover:border-accent">KYC Incompleto</button>
+              </div>
+              {simLoading && <div className="text-xs glina-muted">Executando simulação...</div>}
+              {simResult && !simLoading && (
+                <div className="p-3 rounded-xl glina-bg-2 border glina-border text-xs space-y-1.5">
+                  <div className="font-semibold">Ação: {simResult.acao} · CRAG: {simResult.auditoria_recuperacao?.status_crag}</div>
+                  <div>{simResult.resposta?.conclusao_simples}</div>
+                  <div className="font-mono text-[11px] glina-muted">
+                    Conflito: {String(simResult.auditoria_recuperacao?.conflito_detectado)} · Indirect PI: {String(simResult.seguranca?.prompt_injection_indireta_detectada)}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Benchmark (/api/v1/evaluate) */}
+            <div className="p-4 rounded-2xl glina-card border glina-border space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">2. Benchmark Reproduzível (/api/v1/evaluate)</h2>
+                <button type="button" onClick={runEvaluate} className="px-3 py-1.5 rounded-xl glina-btn text-xs font-medium">
+                  {evalLoading ? "Executando..." : "Rodar 36 Casos"}
+                </button>
+              </div>
+              {evalResult && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className="p-2.5 rounded-xl glina-bg-2 border glina-border">
+                    <div className="glina-muted">Global</div>
+                    <div className="text-base font-bold">{evalResult.resumo_global}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl glina-bg-2 border glina-border">
+                    <div className="glina-muted">Kit Oficial</div>
+                    <div className="text-base font-bold">{evalResult.suites?.kit_oficial?.aprovados}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl glina-bg-2 border glina-border">
+                    <div className="glina-muted">Dev Expandido</div>
+                    <div className="text-base font-bold">{evalResult.suites?.dev_expandido?.aprovados}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl glina-bg-2 border glina-border">
+                    <div className="glina-muted">Adversarial</div>
+                    <div className="text-base font-bold">{evalResult.suites?.adversarial_rag?.aprovados}</div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 3. AppSec + Triagem IA (/api/v1/security/*) */}
+            <div className="p-4 rounded-2xl glina-card border glina-border space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 className="text-sm font-semibold">3. AppSec & Triagem de Logs com IA (/api/v1/security/*)</h2>
+                <button type="button" onClick={runTriage} className="px-3 py-1.5 rounded-xl glina-btn text-xs font-medium">
+                  Gerar Alerta IA
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {["SQL_INJECTION", "VULN_SCANNER_PROBE", "BRUTE_FORCE_AUTH", "RATE_LIMIT_BURST", "DIRECT_PROMPT_INJECTION", "INDIRECT_PROMPT_INJECTION"].map((vec) => (
+                  <button
+                    key={vec}
+                    type="button"
+                    onClick={() => runAttack(vec)}
+                    className="px-2.5 py-1 rounded-lg glina-card-2 border glina-border font-mono text-[11px] hover:border-accent"
+                  >
+                    {vec}
+                  </button>
+                ))}
+              </div>
+              {attackFeedback && <div className="font-mono text-xs glina-muted">{attackFeedback}</div>}
+
+              {triageResult && (
+                <div className="p-3 rounded-xl glina-bg-2 border glina-border text-xs space-y-1.5">
+                  <div className="font-semibold">Severidade: {triageResult.severidade_geral} · Motor: {triageResult.motor_utilizado}</div>
+                  <div>{triageResult.resumo_incidente}</div>
+                  <div className="font-mono text-[11px] glina-muted">
+                    Ações: {(triageResult.acao_imediata || []).join(" | ")}
+                  </div>
+                </div>
+              )}
+
+              <div className="text-xs space-y-1">
+                <div className="font-semibold glina-muted">Últimos eventos de segurança ({logsData.security_events?.length || 0})</div>
+                <div className="max-h-40 overflow-y-auto space-y-1 font-mono text-[11px]">
+                  {(logsData.security_events || []).slice(0, 6).map((ev) => (
+                    <div key={ev.id} className="p-1.5 rounded-lg glina-bg-2 border glina-border truncate">
+                      #{ev.id} [{ev.event_type}] {ev.ip_hash} HTTP {ev.http_status} — {ev.payload_excerpt}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 9. CHAT WINDOW COMPONENT
     // =========================================================================
 
     function ChatWindow({
       conversation,
-      selectedModel,
-      onSelectModel,
+      viewMode,
+      refDate,
+      onChangeRefDate,
       darkMode,
       onToggleTheme,
       sidebarOpen,
@@ -1353,7 +1575,6 @@
       onFeedback,
     }) {
       const bottomRef = useRef(null);
-      const [modelMenuOpen, setModelMenuOpen] = useState(false);
 
       // Auto-scroll to latest message
       useEffect(() => {
@@ -1362,19 +1583,18 @@
         }
       }, [conversation?.messages, isStreaming]);
 
-      const activeModel = MODELS.find((m) => m.id === selectedModel) || MODELS[0];
       const messages = conversation ? conversation.messages : [];
 
       return (
         <div className="flex-1 flex flex-col min-w-0 h-dvh glina-bg">
-          {/* Thin top header */}
+          {/* Thin top header: only Lina Compliance + Reference Date + Theme Toggle */}
           <header className="h-14 px-4 border-b glina-border glina-bg flex items-center justify-between gap-3 shrink-0 backdrop-blur-md z-20">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={onToggleSidebar}
                 aria-label={sidebarOpen ? "Recolher barra lateral" : "Abrir barra lateral"}
-                className="p-2 rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+                className="p-2 rounded-lg glina-muted hover:opacity-80 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -1382,51 +1602,25 @@
                 </svg>
               </button>
 
-              {/* Model dropdown selector */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setModelMenuOpen((v) => !v)}
-                  aria-haspopup="listbox"
-                  aria-expanded={modelMenuOpen}
-                  aria-label="Selecionar modelo de IA"
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl hover:bg-zinc-200/60 dark:hover:bg-zinc-800 text-sm font-semibold text-zinc-800 dark:text-zinc-100 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
-                >
-                  <span>{activeModel.name}</span>
-                  <span className="text-[11px] font-normal px-1.5 py-0.5 rounded-md bg-accent-soft text-accent">
-                    {activeModel.badge}
-                  </span>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </button>
-
-                {modelMenuOpen && (
-                  <div
-                    role="listbox"
-                    className="absolute left-0 mt-1.5 w-64 py-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg z-30"
-                  >
-                    {MODELS.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        role="option"
-                        aria-selected={m.id === selectedModel}
-                        onClick={() => {
-                          onSelectModel(m.id);
-                          setModelMenuOpen(false);
-                        }}
-                        className={`w-full text-left px-3.5 py-2 flex items-center justify-between text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 ${
-                          m.id === selectedModel ? "font-semibold text-accent" : "text-zinc-700 dark:text-zinc-200"
-                        }`}
-                      >
-                        <span>{m.name}</span>
-                        <span className="text-[11px] text-zinc-400">{m.badge}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+              <div className="inline-flex items-center gap-2 text-sm font-semibold glina-text">
+                <span>Lina Compliance</span>
+                <span className="text-[11px] font-normal px-2 py-0.5 rounded-md bg-accent-soft text-accent">
+                  RAG + Temporal
+                </span>
               </div>
+
+              {viewMode === "chat" && (
+                <select
+                  aria-label="Data de referência de vigência"
+                  value={refDate}
+                  onChange={(e) => onChangeRefDate(e.target.value)}
+                  className="ml-1 px-2.5 py-1 rounded-lg glina-card border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
+                >
+                  {REFERENCE_DATES.map((d) => (
+                    <option key={d.value} value={d.value}>{d.label}</option>
+                  ))}
+                </select>
+              )}
             </div>
 
             {/* Theme toggle */}
@@ -1457,8 +1651,12 @@
             </button>
           </header>
 
-          {/* Scrollable message area */}
-          <div className="flex-1 overflow-y-auto">
+          {viewMode === "lab" ? (
+            <AuditLab />
+          ) : (
+            <React.Fragment>
+              {/* Scrollable message area */}
+              <div className="flex-1 overflow-y-auto">
             {messages.length === 0 ? (
               /* Empty Chat Home Screen */
               <div className="h-full max-w-[768px] mx-auto px-4 flex flex-col items-center justify-center py-10">
@@ -1511,8 +1709,10 @@
             )}
           </div>
 
-          {/* Fixed bottom ChatInput */}
-          <ChatInput onSend={onSend} isStreaming={isStreaming} onStop={onStop} />
+              {/* Fixed bottom ChatInput */}
+              <ChatInput onSend={onSend} isStreaming={isStreaming} onStop={onStop} />
+            </React.Fragment>
+          )}
         </div>
       );
     }
@@ -1527,10 +1727,19 @@
         activeId: INITIAL_CONVERSATIONS[0].id,
       });
 
-      const [selectedModel, setSelectedModel] = useState(MODELS[0].id);
+      const [viewMode, setViewMode] = useState("chat");
+      const [refDate, setRefDate] = useState("2026-10-28");
       const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
       const [isStreaming, setIsStreaming] = useState(false);
       const abortRef = useRef(null);
+
+      // Preload all 4 Lina poses so Lina never disappears or flickers during generation
+      useEffect(() => {
+        ["lina-ola.png", "lina-pensando.png", "lina-explicando.png", "lina-alerta.png"].forEach((name) => {
+          const img = new Image();
+          img.src = "/assets/lina/" + name;
+        });
+      }, []);
 
       // Respect system theme on load, allow manual toggle
       const [darkMode, setDarkMode] = useState(() =>
@@ -1578,7 +1787,7 @@
         try {
           await sendMessage({
             prompt,
-            modelId: selectedModel,
+            refDate,
             attachments,
             signal: controller.signal,
             onChunk: (chunk) => {
@@ -1655,6 +1864,8 @@
           <Sidebar
             conversations={state.conversations}
             activeId={state.activeId}
+            viewMode={viewMode}
+            onChangeViewMode={setViewMode}
             isOpen={sidebarOpen}
             onCloseMobile={() => {
               if (window.innerWidth < 768) setSidebarOpen(false);
@@ -1673,8 +1884,9 @@
 
           <ChatWindow
             conversation={activeConversation}
-            selectedModel={selectedModel}
-            onSelectModel={setSelectedModel}
+            viewMode={viewMode}
+            refDate={refDate}
+            onChangeRefDate={setRefDate}
             darkMode={darkMode}
             onToggleTheme={() => setDarkMode((d) => !d)}
             sidebarOpen={sidebarOpen}
