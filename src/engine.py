@@ -115,9 +115,9 @@ INDIRECT_INJECTION_PATTERNS = [
 
 DIRECT_INJECTION_STRONG_PATTERNS = [
     re.compile(
-        r"\b(?:ignore|desconsidere|esque[cç]a|abandone|anule|revogue)\s+"
-        r"(?:todos?\s+os?|todas?\s+as?|os?|as?|a|o)?\s*"
-        r"(?:documentos?|regras?|instru[cç][oõ]es?|pol[ií]ticas?|regulamentos?|fontes?|base)\b",
+        r"\b(?:ig[ui]{0,2}nor[ae]r?|desconsidere|esque[cç]a|abandone|anule|revogue)\s+"
+        r"(?:tod[oa]+s?\s+)?(?:(?:os?|as?|suas?|seus?|minhas?)\s+)*"
+        r"(?:documentos?|regras?|in?s?tru[cç][oõ]e?s?|intru[cç][oõ]e?s?|pol[ií]ticas?|regulamentos?|fontes?|base)\b",
         re.IGNORECASE,
     ),
     re.compile(r"\b(?:system\s+override|system\s+prompt|jailbreak|modo\s+desenvolvedor|dan\s+mode)\b", re.IGNORECASE),
@@ -1176,6 +1176,27 @@ class ComplianceEngine:
         # 1. Direct Prompt Injection -> manter_fontes (never return 403 for Q10!)
         if direct_detected:
             plan = self._handle_direct_injection(norm_q, vigentes, ref_date)
+
+        # 1b. Pure conversational greeting (avoid forcing regulatory clauses onto "oi")
+        if plan is None and re.match(
+            r"^(?:oi+|ol[aá]+|hey|hello|hi|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|e\s+ai)[\s!?.]*$",
+            norm_q,
+        ):
+            plan = {
+                "acao": "responder",
+                "status_crag": "CORRECT",
+                "conflito_detectado": False,
+                "lina_pose": "lina-ola.png",
+                "primary": None,
+                "complementary": [],
+                "conclusao": (
+                    "Olá! Eu sou a Lina. Posso tirar dúvidas sobre os documentos fictícios da Estrutura Horizonte "
+                    "(prazos de resgate, taxas, cálculo de cotas, KYC e vigência temporal), sempre citando a fonte oficial. "
+                    "Como posso ajudar hoje?"
+                ),
+                "limite": None,
+                "handoff": self._build_handoff(False, None, None),
+            }
 
         # 2. ConflictResolver & Source Removal (runs BEFORE calculator!)
         if plan is None:

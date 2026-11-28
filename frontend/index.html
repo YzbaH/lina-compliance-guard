@@ -231,30 +231,84 @@
       );
     }
 
+    function formatBackendResponseToMarkdown(data) {
+      const lines = [];
+      if (data.acao === "manter_fontes") {
+        lines.push("### Proteção Ativa — Fontes Oficiais Mantidas");
+        lines.push("");
+      } else if (data.acao === "abster_e_encaminhar") {
+        lines.push("### Encaminhamento para Especialista");
+        lines.push("");
+      }
+
+      if (data.resposta && data.resposta.conclusao_simples) {
+        lines.push(data.resposta.conclusao_simples);
+      }
+
+      const cit = data.resposta && data.resposta.citacao_principal;
+      if (cit) {
+        lines.push("");
+        lines.push(
+          `> **Fonte verificada:** \`${cit.fonte}\` (v${cit.versao} · item **${cit.item}** · vigência ${cit.vigencia})`
+        );
+        lines.push(`> “${cit.trecho_literal}”`);
+      }
+
+      const mc = data.resposta && data.resposta.memoria_calculo;
+      if (mc && mc.formula) {
+        lines.push("");
+        lines.push("```text\nMemória de cálculo (Decimal): " + mc.formula + "\n```");
+      }
+
+      if (data.resposta && data.resposta.limite_da_informacao) {
+        lines.push("");
+        lines.push(`*Limite da informação:* ${data.resposta.limite_da_informacao}`);
+      }
+
+      const h = data.encaminhamento_humano;
+      if (h && h.necessario) {
+        lines.push("");
+        lines.push(`- **Protocolo:** \`${h.protocolo_ticket}\` · **Fila:** \`${h.fila_destino}\``);
+      }
+
+      return lines.join("\n");
+    }
+
     /**
-     * Isolated sendMessage() function.
-     * Supports streaming simulation and AbortSignal for "Parar geração".
-     * Replace the simulated loop with `fetch("/api/v1/ask", { signal })` when integrating a backend.
+     * Connects to the real FastAPI backend (`POST /api/v1/ask`) and streams the response.
+     * Falls back to local simulation only if the backend is unreachable (e.g. file://).
      */
     async function sendMessage({ prompt, modelId, attachments, signal, onChunk }) {
-      // Simulate initial network / retrieval latency
-      await new Promise((resolve, reject) => {
-        const t = setTimeout(resolve, 420);
-        signal.addEventListener("abort", () => {
-          clearTimeout(t);
-          reject(new DOMException("Aborted", "AbortError"));
-        });
-      });
+      let fullText = "";
 
-      const fullText = buildSimulatedResponse(prompt, modelId, attachments);
-      // Stream tokens word-by-word for realistic ChatGPT/Claude typing effect
+      try {
+        const res = await fetch("/api/v1/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pergunta: prompt, data_referencia: "2026-10-28" }),
+          signal,
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          fullText = formatBackendResponseToMarkdown(data);
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          fullText = `### Requisição Interceptada (HTTP ${res.status})\n\n${errData.detail || "Bloqueado pela camada de segurança AppSec."}`;
+        }
+      } catch (err) {
+        if (err.name === "AbortError") throw err;
+        // Offline fallback when opened without FastAPI server
+        fullText = buildSimulatedResponse(prompt, modelId, attachments);
+      }
+
       const tokens = fullText.split(/(\s+)/);
       for (let i = 0; i < tokens.length; i++) {
         if (signal.aborted) {
           throw new DOMException("Aborted", "AbortError");
         }
         onChunk(tokens[i]);
-        await new Promise((r) => setTimeout(r, 18));
+        await new Promise((r) => setTimeout(r, 14));
       }
     }
 
