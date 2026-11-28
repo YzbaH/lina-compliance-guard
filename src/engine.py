@@ -1489,7 +1489,7 @@ class ComplianceEngine:
                     "lina_pose": "lina-explicando.png",
                     "primary": top_cl,
                     "complementary": [],
-                    "conclusao": f"Conforme {top_cl.doc_id} (versão {top_cl.versao}, item {top_cl.item}): {top_cl.texto}",
+                    "conclusao": top_cl.texto,
                     "limite": "Resposta estritamente baseada na cláusula vigente recuperada (cenário 100% FICTÍCIO).",
                     "handoff": self._build_handoff(False),
                 }

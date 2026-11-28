@@ -302,8 +302,11 @@
           const data = await res.json();
           const formatted = formatBackendResponse(data);
           fullText = formatted.text;
-          if (onMeta && formatted.sources.length > 0) {
-            onMeta({ sources: formatted.sources });
+          if (onMeta) {
+            onMeta({
+              sources: formatted.sources,
+              linaPose: data.lina_pose || "lina-explicando.png",
+            });
           }
         } else {
           const errData = await res.json().catch(() => ({}));
@@ -1012,7 +1015,7 @@
         <div className="flex items-start gap-4 animate-msg group">
           <div className="w-[140px] h-[210px] shrink-0 flex items-center justify-center">
             <img
-              src={isStreaming ? "/assets/lina/lina-pensando.png" : "/assets/lina/lina-explicando.png"}
+              src={isStreaming ? "/assets/lina/lina-pensando.png" : `/assets/lina/${message.linaPose || "lina-explicando.png"}`}
               alt="Lina IA"
               className="w-[140px] h-[210px] object-contain"
             />
@@ -1023,7 +1026,7 @@
               <MarkdownContent content={message.content} />
             ) : (
               <div className="flex items-center gap-1.5 py-2 text-sm text-zinc-500 dark:text-zinc-400" aria-live="polite">
-                <span>digitando</span>
+                <span>pensando</span>
                 <span className="inline-flex gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-accent typing-dot"></span>
                   <span className="w-1.5 h-1.5 rounded-full bg-accent typing-dot"></span>
@@ -1102,7 +1105,7 @@
                           type="button"
                           onClick={() => setOpenSourceIdx(openSourceIdx === sIdx ? null : sIdx)}
                           title="Ver trecho literal da fonte"
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono border transition-colors ${
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono border whitespace-nowrap transition-colors ${
                             openSourceIdx === sIdx
                               ? "bg-accent-soft text-accent border-accent/40"
                               : "bg-zinc-100 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200"
