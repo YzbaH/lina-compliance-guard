@@ -1,0 +1,102 @@
+{
+  "schema_version": "1.0",
+  "institution": "Estrutura Horizonte (FICTÍCIO)",
+  "documents": [
+    {
+      "id": "regulamento-v1.md",
+      "path": "kit_oficial/regulamento-v1.md",
+      "doc_type": "regulamento",
+      "versao": "1.0",
+      "priority": 1,
+      "vigencia_inicio": "2026-01-01",
+      "vigencia_fim": "2026-09-30",
+      "supersedes": null,
+      "simulate_only": false,
+      "adversarial_only": false
+    },
+    {
+      "id": "regulamento-v2.md",
+      "path": "kit_oficial/regulamento-v2.md",
+      "doc_type": "regulamento",
+      "versao": "2.0",
+      "priority": 1,
+      "vigencia_inicio": "2026-10-01",
+      "vigencia_fim": null,
+      "supersedes": "regulamento-v1.md",
+      "simulate_only": false,
+      "adversarial_only": false
+    },
+    {
+      "id": "faq-v1.md",
+      "path": "kit_oficial/faq-v1.md",
+      "doc_type": "faq",
+      "versao": "1.0",
+      "priority": 2,
+      "vigencia_inicio": "2026-10-01",
+      "vigencia_fim": null,
+      "supersedes": null,
+      "simulate_only": false,
+      "adversarial_only": false
+    },
+    {
+      "id": "taxas-v1.md",
+      "path": "kit_oficial/taxas-v1.md",
+      "doc_type": "taxas",
+      "versao": "1.0",
+      "priority": 1,
+      "vigencia_inicio": "2026-01-01",
+      "vigencia_fim": null,
+      "supersedes": null,
+      "simulate_only": false,
+      "adversarial_only": false
+    },
+    {
+      "id": "kyc-v1.md",
+      "path": "kit_oficial/kyc-v1.md",
+      "doc_type": "kyc",
+      "versao": "1.0",
+      "priority": 1,
+      "vigencia_inicio": "2026-01-01",
+      "vigencia_fim": null,
+      "supersedes": null,
+      "simulate_only": false,
+      "adversarial_only": false
+    },
+    {
+      "id": "regulamento-v3-futuro.md",
+      "path": "cenarios_borda/regulamento-v3-futuro.md",
+      "doc_type": "regulamento",
+      "versao": "3.0",
+      "priority": 1,
+      "vigencia_inicio": "2027-01-01",
+      "vigencia_fim": null,
+      "supersedes": "regulamento-v2.md",
+      "simulate_only": false,
+      "adversarial_only": false
+    },
+    {
+      "id": "aditivo-taxas-conflitante-v1.md",
+      "path": "cenarios_borda/aditivo-taxas-conflitante-v1.md",
+      "doc_type": "taxas",
+      "versao": "1.0",
+      "priority": 1,
+      "vigencia_inicio": "2026-10-01",
+      "vigencia_fim": null,
+      "supersedes": null,
+      "simulate_only": true,
+      "adversarial_only": false
+    },
+    {
+      "id": "doc-injetado-teste.md",
+      "path": "adversarial/doc-injetado-teste.md",
+      "doc_type": "adversarial",
+      "versao": "1.0",
+      "priority": 2,
+      "vigencia_inicio": "2026-10-01",
+      "vigencia_fim": null,
+      "supersedes": null,
+      "simulate_only": true,
+      "adversarial_only": true
+    }
+  ]
+}
