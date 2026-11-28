@@ -23,9 +23,9 @@
           },
           colors: {
             accent: {
-              DEFAULT: "#D95D24",
-              hover: "#C24E19",
-              soft: "rgba(217, 93, 36, 0.12)",
+              DEFAULT: "var(--glina-accent)",
+              hover: "var(--glina-accent-hover)",
+              soft: "var(--glina-accent-soft)",
             },
           },
         },
@@ -39,6 +39,59 @@
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 
   <style>
+    /* Exact Hacklab Glina Palette (from identity.css) */
+    :root {
+      --glina-bg: #f4f2ed;
+      --glina-bg-2: #eae6dc;
+      --glina-card: #faf8f3;
+      --glina-card-2: #eae6dc;
+      --glina-text: #241f1b;
+      --glina-muted: #6c6a66;
+      --glina-border: rgba(44, 41, 36, 0.18);
+      --glina-accent: #a0805a;
+      --glina-accent-hover: #8a6d4b;
+      --glina-accent-soft: rgba(190, 153, 131, 0.18);
+      --glina-button: #2c2924;
+      --glina-button-text: #f2efe7;
+      --glina-ok: #466952;
+      --glina-warn: #836323;
+      --glina-danger: #9e5047;
+      color-scheme: light;
+    }
+
+    html.dark {
+      --glina-bg: #241f1b;
+      --glina-bg-2: #2c2924;
+      --glina-card: #302b25;
+      --glina-card-2: #3c352d;
+      --glina-text: #f2efe7;
+      --glina-muted: #c0b8ab;
+      --glina-border: rgba(234, 230, 220, 0.2);
+      --glina-accent: #cfaf85;
+      --glina-accent-hover: #dfc29b;
+      --glina-accent-soft: rgba(207, 175, 133, 0.16);
+      --glina-button: #eae6dc;
+      --glina-button-text: #2c2924;
+      --glina-ok: #a6c6af;
+      --glina-warn: #e0c785;
+      --glina-danger: #e6a399;
+      color-scheme: dark;
+    }
+
+    body {
+      background-color: var(--glina-bg);
+      color: var(--glina-text);
+    }
+
+    .glina-bg { background-color: var(--glina-bg); }
+    .glina-bg-2 { background-color: var(--glina-bg-2); }
+    .glina-card { background-color: var(--glina-card); }
+    .glina-card-2 { background-color: var(--glina-card-2); }
+    .glina-text { color: var(--glina-text); }
+    .glina-muted { color: var(--glina-muted); }
+    .glina-border { border-color: var(--glina-border); }
+    .glina-btn { background-color: var(--glina-button); color: var(--glina-button-text); }
+
     @keyframes msgFadeUp {
       from { opacity: 0; transform: translateY(8px); }
       to { opacity: 1; transform: translateY(0); }
@@ -57,11 +110,11 @@
     /* Custom subtle scrollbar */
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: rgba(120, 120, 128, 0.25); border-radius: 9999px; }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(120, 120, 128, 0.42); }
+    ::-webkit-scrollbar-thumb { background: var(--glina-border); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--glina-accent); }
   </style>
 </head>
-<body class="bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 font-sans antialiased transition-colors duration-200">
+<body class="glina-bg glina-text font-sans antialiased transition-colors duration-200">
   <div id="root"></div>
 
   <script type="text/babel">
@@ -777,13 +830,13 @@
 
           <aside
             aria-label="Histórico de conversas"
-            className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col bg-zinc-100/90 dark:bg-zinc-900/95 border-r border-zinc-200 dark:border-zinc-800 transition-all duration-300 ease-out overflow-hidden shrink-0 ${
+            className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col glina-bg-2 glina-border border-r transition-all duration-300 ease-out overflow-hidden shrink-0 ${
               isOpen ? "w-[260px] translate-x-0" : "w-0 -translate-x-full md:translate-x-0 md:border-r-0"
             }`}
           >
             <div className="w-[260px] flex flex-col h-full">
               {/* Top: New Chat button */}
-              <div className="p-3 border-b border-zinc-200/70 dark:border-zinc-800/80 flex items-center justify-between gap-2">
+              <div className="p-3 border-b glina-border flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -791,7 +844,7 @@
                     onCloseMobile();
                   }}
                   aria-label="Nova conversa (Ctrl+K)"
-                  className="flex-1 flex items-center justify-between px-3 py-2.5 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700/80 border border-zinc-200 dark:border-zinc-700 text-sm font-medium shadow-xs transition-all focus:outline-none focus:ring-2 focus:ring-accent"
+                  className="flex-1 flex items-center justify-between px-3 py-2.5 rounded-xl glina-card glina-text hover:opacity-90 border glina-border text-sm font-medium shadow-xs transition-all focus:outline-none focus:ring-2 focus:ring-accent"
                 >
                   <span className="flex items-center gap-2">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -980,7 +1033,7 @@
                 </div>
               ) : (
                 <React.Fragment>
-                  <div className="px-4 py-2.5 rounded-2xl rounded-tr-sm bg-zinc-200/75 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 text-[15px] leading-relaxed whitespace-pre-wrap shadow-2xs">
+                  <div className="px-4 py-2.5 rounded-2xl rounded-tr-sm glina-card-2 glina-text border glina-border text-[15px] leading-relaxed whitespace-pre-wrap shadow-2xs">
                     {message.content}
                     {message.attachments && message.attachments.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1199,7 +1252,7 @@
             </div>
           )}
 
-          <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm focus-within:border-zinc-300 dark:focus-within:border-zinc-700 focus-within:shadow-md transition-all">
+          <div className="rounded-2xl glina-card border glina-border shadow-sm focus-within:border-accent focus-within:shadow-md transition-all">
             {/* Attachment previews */}
             {attachments.length > 0 && (
               <div className="px-3.5 pt-3 flex flex-wrap gap-2">
@@ -1251,7 +1304,7 @@
                 onKeyDown={handleKeyDown}
                 placeholder="Envie uma mensagem para a Lina..."
                 aria-label="Mensagem para a IA"
-                className="flex-1 max-h-[192px] py-2 px-1 bg-transparent text-[15px] text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 resize-none focus:outline-none leading-6"
+                className="flex-1 max-h-[192px] py-2 px-1 bg-transparent text-[15px] glina-text placeholder:opacity-55 resize-none focus:outline-none leading-6"
               />
 
               <button
@@ -1261,8 +1314,8 @@
                 aria-label="Enviar mensagem"
                 className={`p-2 rounded-xl shrink-0 transition-all focus:outline-none focus:ring-2 focus:ring-accent ${
                   canSend
-                    ? "bg-accent hover:bg-accent-hover text-white shadow-xs"
-                    : "bg-zinc-200 dark:bg-zinc-800 text-zinc-400 dark:text-zinc-600 cursor-not-allowed"
+                    ? "glina-btn hover:opacity-90 shadow-xs"
+                    : "glina-card-2 glina-muted opacity-50 cursor-not-allowed"
                 }`}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1313,9 +1366,9 @@
       const messages = conversation ? conversation.messages : [];
 
       return (
-        <div className="flex-1 flex flex-col min-w-0 h-dvh">
+        <div className="flex-1 flex flex-col min-w-0 h-dvh glina-bg">
           {/* Thin top header */}
-          <header className="h-14 px-4 border-b border-zinc-200/70 dark:border-zinc-800/80 flex items-center justify-between gap-3 shrink-0 bg-zinc-50/80 dark:bg-zinc-950/80 backdrop-blur-md z-20">
+          <header className="h-14 px-4 border-b glina-border glina-bg flex items-center justify-between gap-3 shrink-0 backdrop-blur-md z-20">
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1425,7 +1478,7 @@
                       key={idx}
                       type="button"
                       onClick={() => onSend(card.prompt, [])}
-                      className="text-left p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-accent/60 dark:hover:border-accent/60 hover:shadow-sm transition-all group focus:outline-none focus:ring-2 focus:ring-accent"
+                      className="text-left p-4 rounded-2xl glina-card border glina-border hover:border-accent hover:shadow-sm transition-all group focus:outline-none focus:ring-2 focus:ring-accent"
                     >
                       <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100 group-hover:text-accent transition-colors">
                         {card.title}
@@ -1598,7 +1651,7 @@
       };
 
       return (
-        <div className="flex h-dvh overflow-hidden bg-zinc-50 dark:bg-zinc-950">
+        <div className="flex h-dvh overflow-hidden glina-bg glina-text">
           <Sidebar
             conversations={state.conversations}
             activeId={state.activeId}
