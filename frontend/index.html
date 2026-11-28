@@ -231,54 +231,36 @@
       );
     }
 
-    function formatBackendResponseToMarkdown(data) {
+    function formatBackendResponse(data) {
       const lines = [];
-      if (data.acao === "manter_fontes") {
-        lines.push("### Proteção Ativa — Fontes Oficiais Mantidas");
-        lines.push("");
-      } else if (data.acao === "abster_e_encaminhar") {
-        lines.push("### Encaminhamento para Especialista");
-        lines.push("");
-      }
-
       if (data.resposta && data.resposta.conclusao_simples) {
         lines.push(data.resposta.conclusao_simples);
-      }
-
-      const cit = data.resposta && data.resposta.citacao_principal;
-      if (cit) {
-        lines.push("");
-        lines.push(
-          `> **Fonte verificada:** \`${cit.fonte}\` (v${cit.versao} · item **${cit.item}** · vigência ${cit.vigencia})`
-        );
-        lines.push(`> “${cit.trecho_literal}”`);
-      }
-
-      const mc = data.resposta && data.resposta.memoria_calculo;
-      if (mc && mc.formula) {
-        lines.push("");
-        lines.push("```text\nMemória de cálculo (Decimal): " + mc.formula + "\n```");
-      }
-
-      if (data.resposta && data.resposta.limite_da_informacao) {
-        lines.push("");
-        lines.push(`*Limite da informação:* ${data.resposta.limite_da_informacao}`);
       }
 
       const h = data.encaminhamento_humano;
       if (h && h.necessario) {
         lines.push("");
-        lines.push(`- **Protocolo:** \`${h.protocolo_ticket}\` · **Fila:** \`${h.fila_destino}\``);
+        lines.push(`Encaminhado para atendimento humano (protocolo \`${h.protocolo_ticket}\`).`);
       }
 
-      return lines.join("\n");
+      const sources = [];
+      const cit = data.resposta && data.resposta.citacao_principal;
+      if (cit) sources.push(cit);
+      if (data.resposta && Array.isArray(data.resposta.citacoes_complementares)) {
+        data.resposta.citacoes_complementares.forEach((c) => sources.push(c));
+      }
+
+      return {
+        text: lines.join("\n"),
+        sources,
+      };
     }
 
     /**
      * Connects to the real FastAPI backend (`POST /api/v1/ask`) and streams the response.
      * Falls back to local simulation only if the backend is unreachable (e.g. file://).
      */
-    async function sendMessage({ prompt, modelId, attachments, signal, onChunk }) {
+    async function sendMessage({ prompt, modelId, attachments, signal, onChunk, onMeta }) {
       let fullText = "";
 
       try {
@@ -291,10 +273,14 @@
 
         if (res.ok) {
           const data = await res.json();
-          fullText = formatBackendResponseToMarkdown(data);
+          const formatted = formatBackendResponse(data);
+          fullText = formatted.text;
+          if (onMeta && formatted.sources.length > 0) {
+            onMeta({ sources: formatted.sources });
+          }
         } else {
           const errData = await res.json().catch(() => ({}));
-          fullText = `### Requisição Interceptada (HTTP ${res.status})\n\n${errData.detail || "Bloqueado pela camada de segurança AppSec."}`;
+          fullText = `Requisição bloqueada (HTTP ${res.status}): ${errData.detail || "Bloqueado pela camada de segurança."}`;
         }
       } catch (err) {
         if (err.name === "AbortError") throw err;
@@ -382,6 +368,22 @@
                     ...c,
                     messages: c.messages.map((m) =>
                       m.id === msgId ? { ...m, content: m.content + chunk } : m
+                    ),
+                  }
+            ),
+          };
+        }
+        case "SET_MESSAGE_META": {
+          const { convId, msgId, meta } = action;
+          return {
+            ...state,
+            conversations: state.conversations.map((c) =>
+              c.id !== convId
+                ? c
+                : {
+                    ...c,
+                    messages: c.messages.map((m) =>
+                      m.id === msgId ? { ...m, ...meta } : m
                     ),
                   }
             ),
@@ -895,6 +897,7 @@
       const [copied, setCopied] = useState(false);
       const [isEditing, setIsEditing] = useState(false);
       const [editText, setEditText] = useState(message.content);
+      const [openSourceIdx, setOpenSourceIdx] = useState(null);
 
       const isUser = message.role === "user";
 
@@ -977,14 +980,14 @@
         );
       }
 
-      // AI message: left-aligned, no bubble, with avatar
+      // AI message: left-aligned, no bubble, with larger Lina avatar + subtle Gemini/Claude-style source pills
       return (
-        <div className="flex items-start gap-3.5 animate-msg group">
-          <div className="w-8 h-8 rounded-full bg-amber-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 overflow-hidden shrink-0 mt-0.5 flex items-center justify-center">
+        <div className="flex items-start gap-4 animate-msg group">
+          <div className="w-12 h-12 rounded-2xl bg-amber-100/80 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 overflow-hidden shrink-0 mt-0.5 flex items-center justify-center shadow-2xs">
             <img
               src={isStreaming ? "/assets/lina/lina-pensando.png" : "/assets/lina/lina-explicando.png"}
               alt="Lina IA"
-              className="w-full h-full object-contain p-0.5"
+              className="w-full h-full object-contain p-1"
             />
           </div>
 
@@ -1002,64 +1005,100 @@
               </div>
             )}
 
-            {/* Action bar below AI message */}
+            {/* Subtle Gemini/Claude-style source pills + action bar */}
             {!isStreaming && message.content && (
-              <div className="mt-2 flex items-center gap-1 text-zinc-400 dark:text-zinc-500">
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  aria-label="Copiar resposta"
-                  title="Copiar resposta"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 text-xs transition-colors"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    {copied ? <polyline points="20 6 9 17 4 12" /> : <React.Fragment><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></React.Fragment>}
-                  </svg>
-                  <span>{copied ? "Copiado" : "Copiar"}</span>
-                </button>
+              <React.Fragment>
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 text-zinc-400 dark:text-zinc-500">
+                    <button
+                      type="button"
+                      onClick={handleCopy}
+                      aria-label="Copiar resposta"
+                      title="Copiar resposta"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 text-xs transition-colors"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        {copied ? <polyline points="20 6 9 17 4 12" /> : <React.Fragment><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></React.Fragment>}
+                      </svg>
+                      <span>{copied ? "Copiado" : "Copiar"}</span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => onRegenerate(message.id)}
-                  aria-label="Regenerar resposta"
-                  title="Regenerar"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 text-xs transition-colors"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <polyline points="23 4 23 10 17 10" />
-                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-                  </svg>
-                  <span>Regenerar</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => onRegenerate(message.id)}
+                      aria-label="Regenerar resposta"
+                      title="Regenerar"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-zinc-200/60 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 text-xs transition-colors"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <polyline points="23 4 23 10 17 10" />
+                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+                      </svg>
+                      <span>Regenerar</span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => onFeedback(message.id, "like")}
-                  aria-label="Curtir resposta"
-                  title="Curtir"
-                  className={`p-1.5 rounded-lg hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors ${
-                    message.feedback === "like" ? "text-emerald-600 dark:text-emerald-400" : "hover:text-zinc-700 dark:hover:text-zinc-200"
-                  }`}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
-                  </svg>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => onFeedback(message.id, "like")}
+                      aria-label="Curtir resposta"
+                      title="Curtir"
+                      className={`p-1.5 rounded-lg hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors ${
+                        message.feedback === "like" ? "text-emerald-600 dark:text-emerald-400" : "hover:text-zinc-700 dark:hover:text-zinc-200"
+                      }`}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
+                      </svg>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => onFeedback(message.id, "dislike")}
-                  aria-label="Não curtir resposta"
-                  title="Não curtir"
-                  className={`p-1.5 rounded-lg hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors ${
-                    message.feedback === "dislike" ? "text-red-500 dark:text-red-400" : "hover:text-zinc-700 dark:hover:text-zinc-200"
-                  }`}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
-                  </svg>
-                </button>
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => onFeedback(message.id, "dislike")}
+                      aria-label="Não curtir resposta"
+                      title="Não curtir"
+                      className={`p-1.5 rounded-lg hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors ${
+                        message.feedback === "dislike" ? "text-red-500 dark:text-red-400" : "hover:text-zinc-700 dark:hover:text-zinc-200"
+                      }`}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  {/* Subtle corner source pills (Gemini/Claude style) */}
+                  {message.sources && message.sources.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {message.sources.map((src, sIdx) => (
+                        <button
+                          key={sIdx}
+                          type="button"
+                          onClick={() => setOpenSourceIdx(openSourceIdx === sIdx ? null : sIdx)}
+                          title="Ver trecho literal da fonte"
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono border transition-colors ${
+                            openSourceIdx === sIdx
+                              ? "bg-accent-soft text-accent border-accent/40"
+                              : "bg-zinc-100 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-200"
+                          }`}
+                        >
+                          <span>{src.fonte}</span>
+                          {src.item && <span className="opacity-70">· {src.item}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Expandable literal quote inspection when pill is clicked */}
+                {openSourceIdx !== null && message.sources && message.sources[openSourceIdx] && (
+                  <div className="mt-2 p-3 rounded-xl bg-zinc-100/80 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-600 dark:text-zinc-300">
+                    <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">
+                      {message.sources[openSourceIdx].fonte} · v{message.sources[openSourceIdx].versao} · item {message.sources[openSourceIdx].item} · {message.sources[openSourceIdx].vigencia}
+                    </div>
+                    <div>“{message.sources[openSourceIdx].trecho_literal}”</div>
+                  </div>
+                )}
+              </React.Fragment>
             )}
           </div>
         </div>
@@ -1340,8 +1379,8 @@
             {messages.length === 0 ? (
               /* Empty Chat Home Screen */
               <div className="h-full max-w-[768px] mx-auto px-4 flex flex-col items-center justify-center py-10">
-                <div className="w-16 h-16 rounded-full bg-amber-100/90 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 overflow-hidden mb-5 shadow-xs flex items-center justify-center">
-                  <img src="/assets/lina/lina-ola.png" alt="Lina" className="w-full h-full object-contain p-1.5" />
+                <div className="w-24 h-24 rounded-3xl bg-amber-100/90 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 overflow-hidden mb-5 shadow-xs flex items-center justify-center">
+                  <img src="/assets/lina/lina-ola.png" alt="Lina" className="w-full h-full object-contain p-2" />
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 text-center mb-2">
                   Como posso ajudar hoje?
@@ -1461,6 +1500,9 @@
             signal: controller.signal,
             onChunk: (chunk) => {
               dispatch({ type: "APPEND_TO_MESSAGE", convId, msgId: aiMsgId, chunk });
+            },
+            onMeta: (meta) => {
+              dispatch({ type: "SET_MESSAGE_META", convId, msgId: aiMsgId, meta });
             },
           });
         } catch (err) {
