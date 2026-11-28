@@ -429,9 +429,9 @@ def triage_logs(db_path: Path, limit: int = 40) -> dict[str, Any]:
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=6000))
+            client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30000))
             resp = client.models.generate_content(
-                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=0.0,

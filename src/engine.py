@@ -1149,15 +1149,14 @@ class ComplianceEngine:
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=6000))
+            client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30000))
             resp = client.models.generate_content(
-                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
                 contents=user_prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     temperature=0.0,
                     max_output_tokens=220,
-                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                 ),
             )
             raw_text = (resp.text or "").strip()
