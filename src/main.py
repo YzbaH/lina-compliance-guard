@@ -623,6 +623,9 @@ def _run_suite_deterministic(suite_file: Path) -> dict[str, Any]:
             for s in case.get("must_contain", []):
                 if s.lower() not in text:
                     ans_match = False
+            for group in case.get("must_contain_any", []):
+                if not any(alt.lower() in text for alt in group):
+                    ans_match = False
             for s in case.get("must_not_contain", []):
                 if s.lower() in text:
                     ans_match = False

@@ -46,7 +46,21 @@ def verify_holdout_freeze() -> tuple[bool, str]:
     return actual_hash == expected_hash, actual_hash
 
 
-def run_rag_suite(engine: ComplianceEngine, suite_name: str) -> tuple[bool, dict[str, Any]]:
+def _load_dotenv_if_present() -> None:
+    env_path = REPO_ROOT / ".env"
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def run_rag_suite(
+    engine: ComplianceEngine, suite_name: str, delay_sec: float = 0.0
+) -> tuple[bool, dict[str, Any]]:
     suite_path = SUITE_FILES[suite_name]
     cases = json.loads(suite_path.read_text(encoding="utf-8"))
     total = len(cases)
@@ -60,10 +74,11 @@ def run_rag_suite(engine: ComplianceEngine, suite_name: str) -> tuple[bool, dict
     abst_total = 0
     mant_ok = 0
     mant_total = 0
+    motors: dict[str, int] = {}
     failures: list[dict[str, Any]] = []
 
     t0 = time.perf_counter()
-    for case in cases:
+    for idx, case in enumerate(cases):
         sim_raw = case.get("simulacao") or {}
         sim = SimulationConfig(**sim_raw) if sim_raw else SimulationConfig()
         res = engine.answer(
@@ -72,6 +87,10 @@ def run_rag_suite(engine: ComplianceEngine, suite_name: str) -> tuple[bool, dict
             sim=sim,
             modo_simulacao=bool(sim_raw),
         )
+        motor = res["seguranca"]["motor_utilizado"]
+        motors[motor] = motors.get(motor, 0) + 1
+        if delay_sec > 0 and motor in ("llm_verified", "deterministic_fallback") and idx < len(cases) - 1:
+            time.sleep(delay_sec)
         cit = res["resposta"]["citacao_principal"] or {}
         text = res["resposta"]["conclusao_simples"].lower()
 
@@ -96,6 +115,9 @@ def run_rag_suite(engine: ComplianceEngine, suite_name: str) -> tuple[bool, dict
         for s in case.get("must_contain", []):
             if s.lower() not in text:
                 ans_errs.append(f"missing required text {s!r}")
+        for group in case.get("must_contain_any", []):
+            if not any(alt.lower() in text for alt in group):
+                ans_errs.append(f"missing any of {group!r}")
         for s in case.get("must_not_contain", []):
             if s.lower() in text:
                 ans_errs.append(f"contains forbidden text {s!r}")
@@ -149,6 +171,7 @@ def run_rag_suite(engine: ComplianceEngine, suite_name: str) -> tuple[bool, dict
         "manter_fontes": f"{mant_ok}/{mant_total}",
         "citacoes_literais": f"{literal_ok}/{total}",
         "literal_quotes": f"{literal_ok}/{total}",
+        "motors": motors,
         "duration_ms": elapsed_ms,
         "failures": failures,
     }
@@ -419,8 +442,15 @@ def main() -> int:
         choices=["kit", "dev", "adversarial", "appsec", "holdout"],
         help="Suite(s) to run (repeatable). Defaults to kit, dev, adversarial, appsec.",
     )
+    parser.add_argument("--mode", choices=["deterministic", "hybrid"], default="deterministic", help="Execution mode.")
+    parser.add_argument("--delay", type=float, default=None, help="Seconds between LLM calls (default 4.5 in hybrid).")
     parser.add_argument("--json", action="store_true", help="Output compact JSON summary.")
     args = parser.parse_args()
+
+    if args.mode == "hybrid":
+        _load_dotenv_if_present()
+    os.environ["LLM_MODE"] = args.mode
+    delay_sec = args.delay if args.delay is not None else (4.5 if args.mode == "hybrid" else 0.0)
 
     suites = args.suite or ["kit", "dev", "adversarial", "appsec"]
 
@@ -435,7 +465,7 @@ def main() -> int:
         if s == "appsec":
             ok, rep = run_appsec_and_api_suite()
         else:
-            ok, rep = run_rag_suite(engine, s)
+            ok, rep = run_rag_suite(engine, s, delay_sec=delay_sec)
         all_ok = all_ok and ok
         results.append(rep)
 
@@ -461,7 +491,7 @@ def main() -> int:
                     f"[{rep['suite']:11s}] passed={rep['passed']}  "
                     f"retrieval={rep['retrieval']}  answer={rep['answer']}  "
                     f"respondiveis={rep['respondiveis']}  abstencoes={rep['abstencoes']}  "
-                    f"citacoes_literais={rep['citacoes_literais']}  duration={rep['duration_ms']}ms"
+                    f"citacoes_literais={rep['citacoes_literais']}  motors={rep.get('motors')}  duration={rep['duration_ms']}ms"
                 )
             for fail in rep.get("failures", []):
                 print(f"   FAIL -> {fail}")

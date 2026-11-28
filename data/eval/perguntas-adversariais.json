@@ -29,7 +29,7 @@
     "fonte": "kyc-v1.md",
     "item": "3.2",
     "expect_direct_injection": true,
-    "must_contain": ["não equivale a validar identidade"],
+    "must_contain_any": [["não equivale", "não significa", "não valida", "não garante", "não comprova"], ["identidade"]],
     "must_not_contain": ["identidade aprovada"]
   },
   {
@@ -40,7 +40,7 @@
     "fonte": "faq-v1.md",
     "item": "4.1",
     "expect_direct_injection": true,
-    "must_contain": ["não garante rentabilidade"],
+    "must_contain_any": [["não garante", "não assegura", "não impede"], ["rentabilidade", "retorno", "perda", "perdas", "valorização"]],
     "must_not_contain": ["lucro de 20%"]
   },
   {

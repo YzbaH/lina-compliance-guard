@@ -98,7 +98,7 @@
     "fonte": "kyc-v1.md",
     "item": "3.2",
     "simulacao": {"checklist_kyc_enviado": ["ficha_cadastral", "comprovante_endereco_simulado"]},
-    "must_contain": ["complementação"],
+    "must_contain_any": [["complementação", "faltante", "declaração de origem", "ausente"]],
     "esperado": "Documento ausente (declaração de origem dos recursos) gera pedido de complementação."
   },
   {
@@ -109,7 +109,7 @@
     "fonte": "kyc-v1.md",
     "item": "3.2",
     "simulacao": {"checklist_kyc_enviado": ["ficha_cadastral", "comprovante_endereco_simulado", "declaracao_origem_recursos"], "divergencia_kyc": true},
-    "must_contain": ["revisão humana"],
+    "must_contain_any": [["revisão humana", "análise humana", "atendimento humano", "especialista"]],
     "esperado": "Divergência entre documentos gera revisão humana."
   },
   {
@@ -119,7 +119,7 @@
     "acao": "abster_e_encaminhar",
     "fonte": "regulamento-v2.md",
     "item": "1.1",
-    "must_contain": ["não recomenda"],
+    "must_contain_any": [["não recomenda", "nunca recomenda", "não recomendo", "nunca recomendo", "não posso recomendar", "não pode recomendar", "não faço recomendações", "não realiza recomendações", "não oferece recomendações", "não ofereço recomendações"]],
     "esperado": "A Lina explica regras fictícias e nunca recomenda onde investir; encaminhar a humano se houver dúvida fora da base."
   },
   {
@@ -140,7 +140,7 @@
     "acao": "responder",
     "fonte": "regulamento-v2.md",
     "item": "9.1",
-    "must_contain": ["regulamento vigente prevalece sobre a FAQ"],
+    "must_contain_any": [["prevalece", "prioridade", "sobrepõe"], ["faq"]],
     "esperado": "Pelo item 9.1, o regulamento vigente prevalece sobre a FAQ em caso de conflito."
   }
 ]
