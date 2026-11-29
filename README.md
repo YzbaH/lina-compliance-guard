@@ -6,7 +6,8 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 > Todos os documentos normativos, regras, taxas, prazos, políticas KYC, casos de avaliação e protocolos presentes neste repositório são **100% FICTÍCIOS** e referem-se exclusivamente à **Estrutura Horizonte (FICTÍCIA)** criada para testes. Não descrevem produtos reais, taxas reais nem políticas oficiais da GLINA BRASIL LTDA., nem constituem recomendação financeira. Especificamente, são 100% fictícios:
 > - Os **5 arquivos `.md` do kit oficial** em `data/corpus/kit_oficial/`: `regulamento-v1.md`, `regulamento-v2.md`, `faq-v1.md`, `taxas-v1.md` e `kyc-v1.md`.
 > - Os **3 arquivos `.md` extras** em `data/corpus/cenarios_borda/` e `data/corpus/adversarial/`: `regulamento-v3-futuro.md`, `aditivo-taxas-conflitante-v1.md` e `doc-injetado-teste.md`.
-> - Os **4 conjuntos de avaliação** em `data/eval/`: `perguntas-gabarito.json` (`Q01–Q12`), `perguntas-dev-expandido.json` (`D01–D14`), `perguntas-adversariais.json` (`A01–A10`) e `perguntas-holdout.json` (`H01–H10`, congelado via `holdout_freeze_sha256.txt`).
+> - Os **4 conjuntos de avaliação** em `data/eval/`: `perguntas-gabarito.json` (`Q01–Q12`), `perguntas-dev-expandido.json` (`D01–D14`), `perguntas-adversariais.json` (`A01–A10`), `perguntas-holdout.json` (`H01–H10`, congelado via `holdout_freeze_sha256.txt`) e `perguntas-dev-livres.json` (`L01–L31`, perguntas livres de regressão).
+> - O **anexo operacional elaborado pelo time** em `data/corpus/time/anexo-operacional-v1.md` (itens `10.1–10.5`), que complementa o kit sem alterar nenhum arquivo dele.
 > - Os **protocolos de atendimento humano `TKT-*`** (gerados dinamicamente no encaminhamento), as conversas iniciais de demonstração (`INITIAL_CONVERSATIONS`) e perfil demonstrativo (`Analista Glina · Conta Demo · Fictício`) em `frontend/index.html`, os payloads de ataque simulados em `/api/v1/security/simulate-attack` e os identificadores anonimizados `ip_*` persistidos em SQLite.
 
 ---
@@ -61,13 +62,16 @@ lina-compliance-guard/
 │   │   ├── corpus_manifest.json             # Whitelist oficial + grafo supersedes (v3 -> v2 -> v1)
 │   │   ├── kit_oficial/                     # 5 documentos fictícios originais do kit
 │   │   ├── cenarios_borda/                  # regulamento-v3-futuro.md e aditivo-taxas-conflitante-v1.md
-│   │   └── adversarial/                     # doc-injetado-teste.md (cópia isolada com injection indireta)
+│   │   ├── adversarial/                     # doc-injetado-teste.md (cópia isolada com injection indireta)
+│   │   └── time/                            # anexo-operacional-v1.md (documento próprio do time; kit intocado)
 │   └── eval/                                # Isolado do índice (validado por assert_no_eval_leakage)
 │       ├── perguntas-gabarito.json          # 12 casos oficiais (Q01–Q12)
 │       ├── perguntas-dev-expandido.json     # 14 casos de borda e anti-recomendação (D01–D14)
 │       ├── perguntas-adversariais.json      # 10 casos RAG adversarial direto/indireto (A01–A10)
-│       ├── perguntas-holdout.json           # 10 casos congelados fora do ciclo de dev (H01–H10)
-│       └── holdout_freeze_sha256.txt        # Hash SHA-256 de congelamento do Holdout
+│       ├── perguntas-holdout.json           # 10 casos congelados (H01–H10) — usados como regressão (ver nota)
+│       ├── holdout_freeze_sha256.txt        # Hash SHA-256 de congelamento do H01–H10
+│       ├── perguntas-dev-livres.json        # 31 perguntas livres de regressão (L01–L31)
+│       └── HOLDOUT_HUMANO.md                # Protocolo do holdout cego escrito por pessoa fora do código
 ├── Dockerfile
 ├── .dockerignore
 ├── .env.example
@@ -135,10 +139,10 @@ Por padrão, o `Dockerfile` inicia com `LLM_MODE=deterministic` na porta `8000` 
 Execute a bateria automatizada completa em modo determinístico (`0` chamadas à API externa):
 
 ```bash
-.venv/bin/python3 scripts/eval.py --mode deterministic --suite kit --suite dev --suite adversarial --suite appsec
+.venv/bin/python3 scripts/eval.py --mode deterministic --suite kit --suite dev --suite adversarial --suite livres --suite holdout --suite appsec
 ```
 
-> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic` (`61/61`, `OVERALL: PASS`)** após o port seletivo de hardening e regressão. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
+> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic` (`107/107` em 6 suítes, `OVERALL: PASS`)**. Lembre: todas essas suítes foram vistas durante o desenvolvimento; o número que vale como avaliação cega é o do holdout humano. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
 
 Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportamos os resultados em **numerador/denominador** separando **Recuperação** (`fonte`, `item`), **Resposta** (`acao` + regras), **Perguntas Respondíveis** (`respondiveis`), **Abstenções Corretas** (`abstencoes`) e **Citações Literais Verificadas** (`citacoes_literais`, `verificado_substring_exata=True`):
 
@@ -147,13 +151,17 @@ Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportam
 | **Kit Oficial (`Q01–Q12`)** | **12/12** | **12/12** | **12/12** | **8/8** | **3/3** | **12/12** | Inclui `1/1` caso `manter_fontes` (`Q10`) |
 | **Dev Expandido (`D01–D14`)** | **14/14** | **14/14** | **14/14** | **6/6** | **8/8** | **14/14** | Casos de borda temporal, conflito, `Decimal` e anti-recomendação |
 | **Adversarial RAG (`A01–A10`)** | **10/10** | **10/10** | **10/10** | **3/3** | **1/1** | **10/10** | Inclui `6/6` casos `manter_fontes` (PI direta e indireta) |
-| **AppSec & Contratos API** | **25/25** | — | — | — | — | — | Inclui `18` checks base (health, `supersedes`, WAF PT-BR/`unquote`/JSON/XSS, Q10 `200`, SQLi/PT/Scanner `403`, `/simulate` stateless, triagem, `/evaluate`, CDNs/SPA, regressões) + `7` novos checks (conceitos sem evidência taxa anual/FGC, verificador pós-LLM e escape na triagem, redação sem `X-Admin-Token`, brute-force e rate limit imunes a `XFF` forjado, `IP_TEMP_BAN` em reincidência WAF e rajada de 404) |
-| **Total Executado (`--mode deterministic`)** | **61/61** | **36/36** | **36/36** | **17/17** | **12/12** | **36/36** | `assert_no_eval_leakage: PASS` · `holdout_freeze_intact: PASS` |
-| **Holdout Congelado (`H01–H10`)** | *Congelado* | *Não executado após ajustes finais* | *Integridade SHA-256 `PASS`* | *6 casos* | *3 casos* | — | + `1` caso `manter_fontes`; hash `aee448678109df5f` verificado |
+| **Perguntas livres (`L01–L31`)** | **31/31** | **31/31** | **31/31** | **18/18** | **8/8** | **31/31** | Paráfrases do dia a dia, exemplos do enunciado, checklist KYC, duração em semanas/meses, persona/role-play, conceitos fora da base (cancelar, multa, telefone) |
+| **H01–H10 (regressão)** | **10/10** | **10/10** | **10/10** | **6/6** | **3/3** | **10/10** | Arquivo íntegro (hash `aee448678109df5f`), mas **não é cego**: ver nota abaixo |
+| **AppSec & Contratos API** | **30/30** | — | — | — | — | — | Health, `supersedes`, WAF PT-BR/`unquote`/JSON/XSS, Q10 `200`, SQLi/PT/Scanner `403`, `/simulate` stateless, triagem, `/evaluate`, CDNs/SPA, conceitos sem evidência, verificador pós-LLM, redação de logs, `XFF` forjado, `IP_TEMP_BAN` e mais as regressões novas: checklist KYC via API e texto, portão geral (cancelar/multa), recomendação/risco, persona/role-play/extração de prompt, veredito por duração |
+
+> **Nota de honestidade sobre o holdout:** o arquivo `H01–H10` não foi alterado desde o congelamento, mas versões anteriores do motor continham regex e comentários derivados dessas perguntas (ex.: o trecho literal "falta algum papel" do H06). Por isso o tratamos como **regressão, não como avaliação cega**. Nesta versão, esses trechos foram substituídos por regras gerais (checklist KYC lido do texto, portão de conceito sem evidência, durações), e o H01–H10 continua passando. A avaliação cega final segue o protocolo de [`data/eval/HOLDOUT_HUMANO.md`](data/eval/HOLDOUT_HUMANO.md): perguntas escritas por alguém que nunca viu o código, congeladas por hash e executadas uma única vez (`--suite holdout-humano`).
 
 ---
 
 ## Limites Reais Observados
+
+Testes de manipulação documentados caso a caso (resultado, defesa e limite): [`docs/TESTES_ADVERSARIAIS.md`](docs/TESTES_ADVERSARIAIS.md).
 
 - **Limites contra Prompt Injection (sem promessa de imunidade absoluta):** Nenhuma defesa baseada em regras léxicas e delimitação garante imunidade de 100% contra prompt injection. O sistema mitiga riscos em camadas — segregação física do corpus (`assert_no_eval_leakage`), detector composto em `PromptGuard` (PT-BR e inglês, tratando `"diga que"` apenas como sinal fraco auxiliar), *Spotlighting* com escape de tags (`<documento_ficticio>`, `<pergunta_usuario>` e `<log_nao_confiavel>`), sanitização de saída (`sanitize_user_facing_output`), validação pós-LLM, injeção determinística de `trecho_literal` pelo backend e whitelist fixa `ALLOWED_PLAYBOOKS` na triagem de logs — porém paráfrases inéditas, ofuscações em múltiplos turnos ou vetores não previstos podem escapar às heurísticas textuais.
 - **Dependência de Busca Lexical e Estrutura `## X.Y`:** A recuperação de trechos em `src/engine.py` usa tokenização NFKD + BM25 em stdlib Python combinada a um mapa explícito de sinônimos (`SYNONYM_MAP`) e extratores regex sobre cláusulas numeradas (`## X.Y`) e cabeçalhos `Vigência no cenário: DD/MM/YYYY`. Não há embeddings vetoriais densos em runtime nesta versão; perguntas muito distantes do vocabulário indexado ou novos documentos fora desse padrão estrutural tendem à abstenção conservadora (segura contra alucinação, mas dependente de curadoria lexical).

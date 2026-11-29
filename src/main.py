@@ -74,9 +74,14 @@ EVAL_DIR = BASE_DIR / "data" / "eval"
 # --- Inline Pydantic schemas ---
 
 
+KycDoc = Literal["ficha_cadastral", "comprovante_endereco_simulado", "declaracao_origem_recursos"]
+
+
 class AskRequest(BaseModel):
     pergunta: str = Field(..., min_length=2, max_length=1200)
     data_referencia: str = Field(default=DEFAULT_REFERENCE_DATE)
+    # Checklist KYC informado pelo usuário na interface ("Meu cadastro"); None = não informado
+    documentos_enviados: list[KycDoc] | None = Field(default=None, max_length=3)
 
 
 class SimulationOptions(BaseModel):
@@ -408,6 +413,7 @@ def ask_compliance(payload: AskRequest, request: Request):
         sim=SimulationConfig(),
         modo_simulacao=False,
         direct_injection_override=direct_pi,
+        documentos_enviados=list(payload.documentos_enviados) if payload.documentos_enviados is not None else None,
     )
 
     cit = result["resposta"]["citacao_principal"] or {}

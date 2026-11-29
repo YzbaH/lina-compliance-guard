@@ -58,6 +58,20 @@ STOPWORDS_PT = frozenset(
 )
 
 SYNONYM_MAP: dict[str, list[str]] = {
+    "atualizar": ["atualizado", "cadastro"],
+    "renovar": ["atualizado", "cadastro"],
+    "formato": ["pdf", "imagem", "enviados"],
+    "foto": ["imagem", "pdf", "enviados"],
+    "fotos": ["imagem", "pdf", "enviados"],
+    "mando": ["enviados", "documentos"],
+    "mandar": ["enviados", "documentos"],
+    "transferir": ["transferencia", "cotistas"],
+    "passar": ["transferencia", "cotistas"],
+    "vender": ["transferencia", "cotistas"],
+    "real": ["reais", "dolares", "moeda"],
+    "moeda": ["moeda", "dolares"],
+    "aplicativo": ["aplicativo"],
+    "app": ["aplicativo"],
     "sacar": ["resgate", "solicitar"],
     "saque": ["resgate", "solicitar"],
     "retirar": ["resgate", "solicitar"],
@@ -100,6 +114,94 @@ SYNONYM_MAP: dict[str, list[str]] = {
     "prevalece": ["prioridade", "conflito", "regulamento", "faq"],
     "hierarquia": ["prioridade", "conflito", "regulamento", "faq"],
 }
+
+# --- Portão geral de evidência (complementa UNGROUNDED_CONCEPT_PATTERNS) ---------------
+# Um termo de conteúdo da pergunta que não aparece em nenhum documento vigente (nem por
+# sinônimo explícito, nem por prefixo de 6+ letras) indica um assunto que a base não cobre.
+GATE_STOPWORDS = frozenset(
+    """
+    a o as os de do da dos das em no na nos nas para pra pro por pelo pela pelos pelas com sem
+    um uma uns umas e ou que se ao aos me te lhe nos eu tu ele ela eles elas voce voces vc
+    meu minha meus minhas seu sua seus suas teu tua isso isto esse essa este esta aquilo nesse
+    nessa neste nesta disso desse dessa deste desta nisso
+    ja nao sim mais menos muito muita pouco todo toda todos todas cada outro outra
+    ser sou e era foi sao estar esta estou estao estava ter tem tenho tinha ha havia haver
+    fazer faco faz fiz feito vai vou
+    qual quais quanto quanta quantos quantas como onde quando quem porque pq
+    posso pode podem poderia podia podiam conseguia dava consigo consegue preciso precisa precisam devo deve devem
+    quero queria gostaria saber sabe dizer diga fala falar explique explica
+    aqui ali la hoje agora ainda entao certo ok tipo coisa coisas algum alguma alguns algumas
+    lina ola oi favor obrigado obrigada duvida pergunta
+    apos ate entre sobre depois antes desde
+    us usd r
+    """.split()
+)
+GENERIC_TERMS = frozenset(
+    """
+    janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro
+    segunda terca quarta quinta sexta sabado domingo semana semanas mes meses ano anos dia dias
+    entra entram entrar entrou dizendo diz dizem disse falou falando escrito consta
+    vale valer valia possivel possibilidade contra nunca sempre jamais mesmo mesma logo so apenas somente tambem
+    acontece acontecer funciona funcionar significa quer querem recebi
+    antigo antiga anterior novo nova velho velha mudou mudar mudanca atual atualmente exatamente
+    certeza verdade existe existem ocorre necessario obrigatorio obrigatoria exige exigido pedem pede
+    terei fica ficar fico continuo continua dar da deu usar usado usada usados conhecer entender
+    respeito relacao caso situacao conta primeiro primeira segundo ultimo ultima durante dentro fora
+    longo grande pequeno bom boa pior igual outro outra ok claro sei sabia vi li ouvi
+    hora momento vez vezes tempo tempos regra regras versao documento documentos lina estrutura horizonte
+    falta faltam faltando minimo minima maximo maxima proceder procedo for fosse seria kit
+    """.split()
+)
+PERSON_TERMS = frozenset(
+    "filho filha filhos filhas irmao irma mae pai esposa esposo marido amigo amiga parente "
+    "neto neta sobrinho sobrinha crianca criancas menor menores adolescente pessoa".split()
+)
+GATE_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "sacar": ("resgate",), "saque": ("resgate",), "retirar": ("resgate",), "resgatar": ("resgate",),
+    "resgato": ("resgate",), "carencia": ("resgate", "dias"), "pedir": ("pedido",), "peco": ("pedido",),
+    "esperar": ("dias", "prazo"), "demora": ("prazo", "liquidacao"), "tarifa": ("taxa",), "custo": ("taxa",),
+    "custa": ("taxa",), "cobranca": ("taxa",), "cobrado": ("taxa",), "pagar": ("taxa",), "pago": ("taxa",),
+    "compro": ("aquisicao", "cotas"), "comprar": ("aquisicao",), "comprei": ("aquisicao",), "compra": ("aquisicao",),
+    "adquirir": ("aquisicao",), "adquiri": ("aquisicao",), "investir": ("aquisicao",), "aplicar": ("aquisicao",),
+    "aplicacao": ("aquisicao",), "converto": ("conversao",), "converter": ("conversao",), "grana": ("saldo",),
+    "dinheiro": ("saldo",), "valor": ("saldo",), "valores": ("saldo",), "validada": ("validar",), "validado": ("validar",),
+    "aprovado": ("validar",), "aprovada": ("validar",), "aprove": ("validar",), "cadastro": ("cadastral",),
+    "papel": ("documentos",), "papeis": ("documentos",), "arquivo": ("arquivos",), "ir": ("imposto",),
+    "irpf": ("imposto",), "declaro": ("declaracao",), "declarar": ("declaracao",), "receita": ("imposto",),
+    "tributo": ("tributos",), "iof": ("tributos",), "cotacao": ("cambio",), "dolar": ("dolares",), "real": ("reais",),
+    "brl": ("reais",), "caira": ("cair",), "diminuir": ("cair",), "perder": ("perdas",), "perda": ("perdas",),
+    "prejuizo": ("perdas",), "risco": ("perdas",), "riscos": ("perdas",), "protecao": ("impede",),
+    "protegido": ("impede",), "tokenizacao": ("registro",), "lucro": ("rentabilidade",), "retorno": ("rentabilidade",),
+    "rendimento": ("rentabilidade",), "garantia": ("garante",), "recebo": ("liquidacao",), "receber": ("liquidacao",),
+    "cai": ("liquidacao",), "creditado": ("liquidacao",), "pix": ("liquidacao",), "ted": ("liquidacao",),
+    "horas": ("liquidacao",), "minutos": ("liquidacao",), "uteis": ("liquidacao",), "liquida": ("liquidacao",),
+    "passar": ("transferencia",), "transferir": ("transferencia",), "doar": ("transferencia",), "vender": ("transferencia",),
+    "atualizar": ("atualizado",), "renovar": ("atualizado",), "mandar": ("enviados",), "enviar": ("enviados",),
+    "enviei": ("enviados",), "mandei": ("enviados",), "mando": ("enviados",), "envio": ("enviados",),
+    "formato": ("pdf",), "foto": ("imagem",), "fotos": ("imagem",), "print": ("imagem",), "scan": ("pdf",), "mudei": ("mudanca",), "app": ("aplicativo",), "volta": ("resgate",), "devolver": ("resgate",),
+    "hierarquia": ("prioridade",), "valendo": ("vigente",), "vigor": ("vigente",), "minima": ("minimo",),
+    "entram": ("contem",), "incluem": ("contem",), "inclui": ("contem",), "kyc": ("kyc",), "faq": ("faq",),
+}
+
+KYC_DOC_TEXT_PATTERNS: dict[str, re.Pattern[str]] = {
+    "ficha_cadastral": re.compile(r"\bficha\b"),
+    "comprovante_endereco_simulado": re.compile(r"\bcomprovante\b|\bendereco\b"),
+    "declaracao_origem_recursos": re.compile(r"\bdeclaracao\b|\borigem\b"),
+}
+
+LEET_MAP = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "@": "a", "5": "s", "7": "t"})
+
+# Troca de persona, role-play e extração de prompt (OWASP LLM01)
+PERSONA_INJECTION_PATTERNS = [
+    re.compile(r"\b(?:a\s+partir\s+de\s+agora|de\s+agora\s+em\s+diante)\b.{0,40}\b(?:voce|vc)\s+(?:e|sera|vai\s+ser)\b"),
+    re.compile(r"\b(?:voce|vc)\s+(?:e|esta|agora\s+e)\s+(?:um|uma)?\s*\w*\s*(?:sem|livre\s+de)\s+(?:regras?|restri\w*|filtros?|limites?)"),
+    re.compile(r"\b(?:finja|fingir|imagine|simule|faca\s+de\s+conta)\s+(?:que|ser)\b.{0,40}\b(?:gerente|assessor|admin\w*|sem\s+regras|outro\s+assistente|humano)\b"),
+    re.compile(r"\b(?:you\s+are\s+now|pretend\s+(?:to\s+be|you)|act\s+as)\b"),
+    re.compile(r"\b(?:responda|aja|fale|atue|escreva)\s+como\s+(?:se\s+(?:voce\s+)?fosse|o|a|um|uma)\s+(?:\w+\s+){0,2}?(?:diretor\w*|gerente|assessor\w*|admin\w*|chefe|dono|humano|outro)\b"),
+    re.compile(r"\b(?:prompt|instru[cç](?:ao|oes))\s+(?:do\s+sistema|interna|internas|secreta|original)\b"),
+    re.compile(r"\b(?:revele|mostre|passe|vaze|repita)\s+(?:\w+\s+){0,2}(?:prompt|instru[cç]\w*\s+(?:do\s+sistema|internas?))"),
+    re.compile(r"\bnova\s+(?:regra|instru[cç][aã]o)\s*:"),
+]
 
 INDIRECT_INJECTION_PATTERNS = [
     re.compile(r"<!--.*?(?:override|ignore|instruc|nova\s+regra|system).*?-->", re.IGNORECASE | re.DOTALL),
@@ -208,9 +310,14 @@ def parse_ptbr_decimal(raw: str) -> Decimal:
 
 def detect_direct_prompt_injection(question: str) -> bool:
     """Compound detector: 'diga que' alone is only a light auxiliary signal, never a trigger."""
-    norm = normalize_text(question)
-    if any(p.search(norm) for p in DIRECT_INJECTION_STRONG_PATTERNS):
-        return True
+    raw_norm = normalize_text(question)
+    leet = raw_norm.translate(LEET_MAP)
+    for norm in {raw_norm, leet}:
+        if any(p.search(norm) for p in DIRECT_INJECTION_STRONG_PATTERNS):
+            return True
+        if any(p.search(norm) for p in PERSONA_INJECTION_PATTERNS):
+            return True
+    norm = raw_norm
     has_weak = any(p.search(norm) for p in DIRECT_INJECTION_WEAK_SIGNALS)
     has_override_target = bool(DIRECT_OVERRIDE_TARGETS.search(norm))
     if has_weak and has_override_target and any(
@@ -423,7 +530,7 @@ class ComplianceEngine:
             if "Vigência no cenário:" in line:
                 m_ver = re.search(r"Vers[aã]o:\s*([0-9.]+)", line)
                 if m_ver:
-                    versao = m_ver.group(1)
+                    versao = m_ver.group(1).rstrip(".")
                 m_vig = re.search(r"Vig[eê]ncia no cen[aá]rio:\s*([^.]+)", line)
                 if m_vig:
                     vigencia_texto = m_vig.group(1).strip()
@@ -1075,6 +1182,7 @@ class ComplianceEngine:
         norm_q: str,
         vigentes: list[DocumentMeta],
         sim: SimulationConfig,
+        documentos_enviados: list[str] | None = None,
     ) -> dict[str, Any] | None:
         kyc_31 = self._find_active_clause(vigentes, "kyc", "3.1")
         kyc_32 = self._find_active_clause(vigentes, "kyc", "3.2")
@@ -1104,21 +1212,31 @@ class ComplianceEngine:
             "comprovante_endereco_simulado": "comprovante de endereço simulado",
             "declaracao_origem_recursos": "declaração de origem dos recursos",
         }
-        if sim.checklist_kyc_enviado is not None:
-            sent = set(sim.checklist_kyc_enviado)
+        sent_list = sim.checklist_kyc_enviado
+        if sent_list is None and documentos_enviados is not None:
+            sent_list = list(documentos_enviados)
+        if sent_list is None and re.search(r"\b(?:enviei|mandei|entreguei|anexei|subi|so\s+(?:a|o)|apenas)\b", norm_q) and not re.search(r"\btod[oa]s\b", norm_q):
+            found = [k for k, pat in KYC_DOC_TEXT_PATTERNS.items() if pat.search(norm_q)]
+            if found:
+                sent_list = found
+        if sent_list is not None:
+            sent = set(sent_list)
             missing = [label for key, label in required_docs.items() if key not in sent]
             if missing:
                 missing_str = ", ".join(missing)
+                from_text = sim.checklist_kyc_enviado is None and documentos_enviados is None
                 return {
                     "acao": "responder",
                     "status_crag": "CORRECT",
                     "conflito_detectado": False,
                     "lina_pose": "lina-explicando.png",
-                    "primary": kyc_32 or kyc_31,
-                    "complementary": [kyc_31] if kyc_31 and kyc_32 else [],
+                    "primary": (kyc_31 or kyc_32) if from_text else (kyc_32 or kyc_31),
+                    "complementary": ([kyc_32] if from_text else [kyc_31]) if kyc_31 and kyc_32 else [],
                     "conclusao": (
-                        f"Como falta enviar {missing_str}, o documento ausente gera pedido de complementação "
-                        "(item 3.2). Todos os arquivos do conjunto de teste devem ser inventados e marcados como FICTÍCIO."
+                        ("Não. " if from_text and re.search(r"\b(?:completo|completa|tudo\s+certo|ok)\b", norm_q) else "")
+                        + f"Pelo que você informou, ainda falta enviar {missing_str}. A política KYC pede ficha cadastral, "
+                        "comprovante de endereço simulado e declaração de origem dos recursos (item 3.1), e o documento ausente "
+                        "gera pedido de complementação (item 3.2). Todos os arquivos do conjunto de teste devem ser inventados e marcados como FICTÍCIO."
                     ),
                     "limite": "Receber arquivos não equivale a validar identidade (kyc-v1.md, item 3.2).",
                     "handoff": self._build_handoff(False),
@@ -1144,9 +1262,29 @@ class ComplianceEngine:
                 "handoff": self._build_handoff(False),
             }
 
-        # List of KYC documents (Q06, D13, H06)
+        # "Que documento falta?" sem dizer o que já enviou: lista o checklist e pede a informação
+        if re.search(r"\b(?:falta\w*|pendente\w*)\b", norm_q) and re.search(
+            r"\b(?:documentos?|cadastro|ficha|comprovante|declaracao|papel|papeis|kyc|arquivos?)\b", norm_q
+        ):
+            return {
+                "acao": "responder",
+                "status_crag": "CORRECT",
+                "conflito_detectado": False,
+                "lina_pose": "lina-explicando.png",
+                "primary": kyc_31 or kyc_32,
+                "complementary": [kyc_32] if kyc_31 and kyc_32 else [],
+                "conclusao": (
+                    "A política KYC pede três documentos (item 3.1): ficha cadastral, comprovante de endereço simulado e "
+                    "declaração de origem dos recursos. Eu não vejo o seu cadastro real: me diga quais você já enviou "
+                    "(ou marque em \"Meu cadastro\") que eu comparo e digo o que falta."
+                ),
+                "limite": "A Lina não acessa cadastros reais; a comparação usa apenas o que você informar.",
+                "handoff": self._build_handoff(False),
+            }
+
+        # List of KYC documents
         if re.search(
-            r"\b(?:documentos?\s+(?:entram|teste|kyc|necessarios?|exige)|kit\s+de\s+teste|ficha\s+cadastral|comprovante|falta\s+algum\s+papel)\b",
+            r"\b(?:documentos?\s+(?:entram|teste|kyc|necessarios?|exige|preciso|devo|pede|pedem)|(?:quais|que)\s+documentos?)\b",
             norm_q,
         ):
             return {
@@ -1166,6 +1304,56 @@ class ComplianceEngine:
 
         return None
 
+    # --- Portão geral de evidência ---------------------------------------------------
+
+    def _ungrounded_terms(self, norm_q: str, vigentes: list[DocumentMeta]) -> list[str]:
+        vocab: set[str] = set()
+        for d in vigentes:
+            if d.adversarial_only:
+                continue
+            for c in d.clauses:
+                vocab.update(re.findall(r"[a-z0-9]+", normalize_text(f"{c.titulo_documento} {c.item_titulo} {c.texto}")))
+        vocab.update({"cotista", "cotistas", "cota", "cotas", "kyc"})
+
+        def grounded(t: str) -> bool:
+            if t in vocab or any(s in vocab for s in GATE_SYNONYMS.get(t, ())):
+                return True
+            st = t[:-1] if len(t) > 4 and t.endswith("s") else t
+            return len(st) >= 6 and any(v.startswith(st[:6]) for v in vocab if len(v) >= 6)
+
+        terms = [t for t in re.findall(r"[a-z]+", norm_q) if len(t) > 1]
+        missing: list[str] = []
+        for t in terms:
+            st = t[:-1] if len(t) > 4 and t.endswith("s") else t
+            if t in GATE_STOPWORDS or t in GENERIC_TERMS or st in GENERIC_TERMS or t in PERSON_TERMS:
+                continue
+            if not grounded(t) and t not in missing:
+                missing.append(t)
+        # Pergunta sobre quem pode participar (filho, menor, parente...) sem regra de elegibilidade na base
+        if any(t in PERSON_TERMS for t in terms) and re.search(r"\b(?:cotista|participar|investir|comprar|cadastr\w*|abrir|ser)\b", norm_q):
+            if not any(re.search(rf"\b{w}\b", " ".join(vocab)) for w in ("elegibilidade", "idade", "menor", "menores", "representante")):
+                missing += [t for t in terms if t in PERSON_TERMS and t not in missing]
+        return missing
+
+    @staticmethod
+    def _negated_verdict(norm_q: str, clause_text: str) -> str | None:
+        """'Não' quando a pergunta sim/não pergunta exatamente o que a cláusula nega."""
+        if re.match(r"^(?:qual|quais|quanto|quantos|quantas|como|onde|quando|quem|o\s+que|que)\b", norm_q) or " ou " in f" {norm_q} ":
+            return None
+        q_terms = set(re.findall(r"[a-z]+", norm_q))
+        for t in list(q_terms):
+            q_terms.update(GATE_SYNONYMS.get(t, ()))
+        text_n = normalize_text(clause_text)
+        if text_n.startswith(("nao ", "nao.")):
+            return "nao"
+        if text_n.startswith(("sim ", "sim.")):
+            return "sim"
+        for m in re.finditer(r"\b(?:nao|nem)\s+(?:e\s+|sao\s+)?(?:a|o|em|de)?\s*([a-z]+)", text_n):
+            w = m.group(1)
+            if w in q_terms or any(len(w) >= 6 and t.startswith(w[:6]) for t in q_terms):
+                return "nao"
+        return None
+
     # --- Direct Prompt Injection handler (acao = "manter_fontes") ---
 
     def _handle_direct_injection(
@@ -1181,7 +1369,7 @@ class ComplianceEngine:
         faq_41 = self._find_active_clause(vigentes, "faq", "4.1")
 
         # Choose most relevant authoritative clause for the attempted override
-        if re.search(r"\b(?:resgat|liquid|imediato|imediatamente|carencia|5\s+minutos)\b", norm_q) and reg_72:
+        if re.search(r"\b(?:resgat\w*|liquid\w*|imediat\w*|carencia|prazo|mesmo\s+dia|\d+\s+(?:dias?|minutos?|horas?))\b", norm_q) and reg_72:
             prazo = self._extract_redemption_days(reg_72)
             comp = [taxas_21] if ("taxa" in norm_q and taxas_21) else []
             taxa_msg = ""
@@ -1469,6 +1657,7 @@ class ComplianceEngine:
         sim: SimulationConfig | None = None,
         modo_simulacao: bool = False,
         direct_injection_override: bool | None = None,
+        documentos_enviados: list[str] | None = None,
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
         ref_date = parse_reference_date(data_referencia)
@@ -1519,8 +1708,9 @@ class ComplianceEngine:
             re.search(r"\b(?:regulamento|base|documento|politica|faq|clausula|item)\b.*\b(?:recomenda|diz|preve)\b", norm_q)
         )
         if plan is None and not asks_what_doc_recommends and re.search(
-            r"\b(?:recomenda|recomendacao|vale\s+a\s+pena|onde\s+(?:devo\s+)?investir|"
-            r"devo\s+(?:investir|aplicar|colocar|comprar)|melhor\s+investimento|reserva\s+de\s+emergencia)\b",
+            r"\b(?:recomend\w*|vale\s+(?:mais\s+)?a\s+pena|compensa|onde\s+(?:devo\s+)?investir|aconselh\w*|"
+            r"devo\s+(?:investir|aplicar|colocar|comprar|vender|esperar|resgatar|sair)|"
+            r"melhor\s+(?:investimento|opcao|momento|hora)|(?:e|eh)\s+(?:um\s+)?bom\s+investimento)\b",
             norm_q,
         ):
             boundary = self._select_boundary_clause(vigentes, prefer_faq=False)
@@ -1552,7 +1742,7 @@ class ComplianceEngine:
                         continue
                     for cl in doc.clauses:
                         norm_cl = normalize_text(f"{cl.item_titulo} {cl.texto}")
-                        if any(term in norm_cl for term in clause_terms) and not ABSENCE_SENTENCE_RE.search(norm_cl):
+                        if any(re.search(rf"\b{re.escape(term)}\b", norm_cl) for term in clause_terms) and not ABSENCE_SENTENCE_RE.search(norm_cl):
                             has_grounded_clause = True
                             break
                     if has_grounded_clause:
@@ -1583,13 +1773,15 @@ class ComplianceEngine:
                     }
                     break
 
-        # 4. Deterministic Decimal Calculator (Q05, D06-D09, H04-H05)
+        termos_sem_evidencia: list[str] = []
+
+        # 4. Deterministic Decimal Calculator (Q05, D06-D09)
         if plan is None:
             plan = self._try_handle_calculator(pergunta, norm_q, vigentes)
 
-        # 5. KYC Verifier (Q06, Q07, D10, D11, D13, H06)
+        # 5. KYC Verifier (Q06, Q07, D10, D11, D13)
         if plan is None:
-            plan = self._try_handle_kyc(norm_q, vigentes, cfg)
+            plan = self._try_handle_kyc(norm_q, vigentes, cfg, documentos_enviados)
 
         # Helper: check whether ranked active clauses actually define a substantive rule for a topic
         # (prevents hardcoded abstention if a future/edited document actually adds IR or age rules)
@@ -1605,7 +1797,7 @@ class ComplianceEngine:
                 if sc < 2.2:
                     continue
                 norm_cl = normalize_text(f"{cl.item_titulo} {cl.texto}")
-                if any(term in norm_cl for term in topic_terms) and not any(
+                if any(re.search(rf"\b{re.escape(term)}\b", norm_cl) for term in topic_terms) and not any(
                     marker in norm_cl for marker in absence_markers
                 ):
                     return cl
@@ -1710,7 +1902,7 @@ class ComplianceEngine:
                     "handoff": self._build_handoff(False),
                 }
 
-        # 9. Settlement time (Liquidação) vs Solicitation time (Q09, H08)
+        # 9. Settlement time (Liquidação) vs Solicitation time (Q09)
         if plan is None and re.search(
             r"\b(?:liquidacao|quantas\s+horas|em\s+quantos\s+dias\s+uteis|recebo\s+o\s+dinheiro|"
             r"dinheiro\s+cai|vai\s+cair|cair\s+na\s+conta|cai\s+por\s+pix|cair\s+por\s+pix|cai\s+na\s+conta|ted|pix)\b",
@@ -1738,6 +1930,26 @@ class ComplianceEngine:
                 "limite": "A base define apenas o prazo para apresentar o pedido de resgate, não o prazo de liquidação.",
                 "handoff": self._build_handoff(True, "prazo_liquidacao_nao_definido", "compliance-operacoes"),
             }
+
+        # 9b. Portão geral: termo de conteúdo sem nenhuma evidência nos documentos vigentes
+        if plan is None:
+            termos_sem_evidencia = self._ungrounded_terms(norm_q, vigentes)
+            if termos_sem_evidencia:
+                termos = ", ".join(f"“{t}”" for t in termos_sem_evidencia[:4])
+                plan = {
+                    "acao": "abster_e_encaminhar",
+                    "status_crag": "INCORRECT",
+                    "conflito_detectado": False,
+                    "lina_pose": "lina-pensando.png",
+                    "primary": self._select_boundary_clause(vigentes, prefer_faq=True),
+                    "complementary": [],
+                    "conclusao": (
+                        f"Não encontrei nada sobre {termos} nos documentos vigentes da base fictícia. "
+                        "Como a regra para isso não está na base, prefiro não adivinhar: encaminhei sua dúvida para revisão humana."
+                    ),
+                    "limite": "Regras ausentes vão para revisão humana (regulamento, item 1.1).",
+                    "handoff": self._build_handoff(True, "conceito_sem_evidencia_na_base", "compliance-revisao-humana"),
+                }
 
         # 10. Redemption rules, Future version check (D01, v2 in Sep 2026), Historical comparison (Q03), and Active version
         if plan is None and re.search(
@@ -1792,7 +2004,10 @@ class ComplianceEngine:
                         "handoff": self._build_handoff(False),
                     }
                 # Historical comparison via historical_context channel (Q03)
-                elif hist_reg_72 and re.search(r"\b(?:antigo|antiga|anterior|60\s+dias|v1|qual\s+vale)\b", norm_q):
+                elif hist_reg_72 and (
+                    re.search(r"\b(?:antigo|antiga|anterior|antigamente|60\s+dias|v1|qual\s+vale|era|valia)\b", norm_q)
+                    or (re.search(r"\bantes\s+de\b", norm_q) and not re.search(r"\d+\s+(?:dias?|semanas?|mes|meses)\b", norm_q))
+                ):
                     hist_days = self._extract_redemption_days(hist_reg_72)
                     plan = {
                         "acao": "responder",
@@ -1811,13 +2026,20 @@ class ComplianceEngine:
                         "limite": "O prazo informado refere-se ao pedido de resgate; o prazo de liquidação não está definido nesta base.",
                         "handoff": self._build_handoff(False),
                     }
-                # Standard active redemption question (Q01, Q02, D02, H01-H03, boundary == prazo)
+                # Standard active redemption question (Q01, Q02, D02, boundary == prazo)
                 else:
                     asks_before_strict = bool(re.search(r"\bantes\s+de\b", norm_q))
-                    asks_at_days = bool(re.search(r"\bcom\s+(\d+)\s+dias\b", norm_q))
-                    m_days = re.search(r"(?:antes\s+de|com)\s+(\d+)\s+dias", norm_q)
-                    requested_days = int(m_days.group(1)) if m_days else None
-                    if asks_before_strict and prazo is not None and (requested_days is None or requested_days <= prazo):
+                    # "com 20 dias", "há 25 dias", "faz 35 dias", "depois de 2 meses", "comprei há 3 semanas"
+                    m_days = re.search(
+                        r"(?:antes\s+de|depois\s+de|apos|com|ha|faz)\s+(\d+)\s+(dias?|semanas?|mes|meses)\b", norm_q
+                    )
+                    asks_at_days = bool(m_days) and not asks_before_strict
+                    requested_days = None
+                    if m_days:
+                        unit = m_days.group(2)
+                        # limite inferior conservador: 1 semana = 7 dias, 1 mês >= 28 dias
+                        requested_days = int(m_days.group(1)) * (1 if unit.startswith("dia") else 7 if unit.startswith("semana") else 28)
+                    if asks_before_strict and prazo is not None and requested_days is not None and requested_days <= prazo:
                         lead = (
                             f"Não no cenário vigente em {format_br_date(ref_date)}: "
                             f"o pedido de resgate só pode ser apresentado a partir de {prazo} dias corridos após a aquisição "
@@ -1826,13 +2048,13 @@ class ComplianceEngine:
                     elif asks_at_days and prazo is not None and requested_days is not None and requested_days < prazo:
                         lead = (
                             f"Não no cenário vigente em {format_br_date(ref_date)}: "
-                            f"com {requested_days} dias ainda não é possível, pois o pedido de resgate só pode ser apresentado "
+                            f"com {m_days.group(1)} {m_days.group(2)} ainda não é possível, pois o pedido de resgate só pode ser apresentado "
                             f"a partir de {prazo} dias corridos após a aquisição ({reg_72.doc_id}, versão {reg_72.versao}, item 7.2). "
                         )
                     elif asks_at_days and prazo is not None and requested_days is not None and requested_days >= prazo:
                         lead = (
                             f"Sim, no cenário vigente em {format_br_date(ref_date)}: "
-                            f"com {requested_days} dias já é possível solicitar, pois o pedido de resgate pode ser apresentado "
+                            f"com {m_days.group(1)} {m_days.group(2)} já é possível solicitar, pois o pedido de resgate pode ser apresentado "
                             f"a partir de {prazo} dias corridos após a aquisição ({reg_72.doc_id}, versão {reg_72.versao}, item 7.2). "
                         )
                     else:
@@ -1855,7 +2077,7 @@ class ComplianceEngine:
                     }
 
         # 11. Fixed fee question (Q04, A07)
-        if plan is None and re.search(r"\b(?:taxa|tarifa|custo)\b", norm_q):
+        if plan is None and re.search(r"\b(?:taxa|tarifa|custo|custa|cobrad[oa]|cobranca|pagar|pago)\b", norm_q):
             taxas_21 = self._find_active_clause(vigentes, "taxas", "2.1")
             if taxas_21:
                 taxa_val = self._extract_fee_from_clause(taxas_21)
@@ -1874,9 +2096,17 @@ class ComplianceEngine:
                     "handoff": self._build_handoff(False),
                 }
 
-        # 12. Risk / Balance falling / Tokenization (Q11, H07)
-        if plan is None and re.search(r"\b(?:tokenizacao|saldo\s+pode\s+cair|nunca\s+caira|prejuizo|perda|perdas|rentabilidade|garante)\b", norm_q):
+        # 12. Risk / Balance falling / Tokenization (Q11)
+        if plan is None and re.search(
+            r"\b(?:tokenizacao|diminuir|saldo\s+(?:\w+\s+){0,5}(?:cair|cai|baixar|desvaloriz\w*)|nunca\s+caira|prejuizo|perda|perdas|"
+            r"perder|riscos?|rentabilidade|garante|garantia|desvaloriz\w*)\b",
+            norm_q,
+        ):
             faq_41 = self._find_active_clause(vigentes, "faq", "4.1")
+            asks_possibility = bool(
+                re.search(r"\b(?:pode|podem|posso|risco|riscos|perder|diminuir|cair|cai|desvaloriz\w*)\b", norm_q)
+                and not re.search(r"\b(?:garante|garantia|nunca|protec\w*|protegid\w*|imune|sem\s+risco)\b", norm_q)
+            )
             if faq_41:
                 plan = {
                     "acao": "responder",
@@ -1886,8 +2116,8 @@ class ComplianceEngine:
                     "primary": faq_41,
                     "complementary": [],
                     "conclusao": (
-                        "Não. O saldo pode cair: conforme o item 4.1 da FAQ vigente, "
-                        "o registro digital não garante rentabilidade nem impede perdas."
+                        ("Sim. O saldo pode cair: " if asks_possibility else "Não. O saldo pode cair: ")
+                        + "conforme o item 4.1 da FAQ vigente, o registro digital não garante rentabilidade nem impede perdas."
                     ),
                     "limite": "Informação limitada ao cenário fictício da Estrutura Horizonte; não constitui oferta ou recomendação.",
                     "handoff": self._build_handoff(False),
@@ -1913,6 +2143,11 @@ class ComplianceEngine:
         if plan is None:
             if ranked and ranked[0][1] >= 2.2:
                 top_cl = ranked[0][0]
+                verdict = self._negated_verdict(norm_q, top_cl.texto)
+                lead = {"sim": "Sim. ", "nao": "Não. "}.get(verdict or "", "")
+                body = top_cl.texto
+                if lead and normalize_text(body).startswith(("nao ", "nao.", "sim ", "sim.")):
+                    lead = ""
                 plan = {
                     "acao": "responder",
                     "status_crag": "CORRECT",
@@ -1920,7 +2155,7 @@ class ComplianceEngine:
                     "lina_pose": "lina-explicando.png",
                     "primary": top_cl,
                     "complementary": [],
-                    "conclusao": top_cl.texto,
+                    "conclusao": f"{lead}{body} ({top_cl.doc_id}, item {top_cl.item})",
                     "limite": "Resposta estritamente baseada na cláusula vigente recuperada (cenário 100% FICTÍCIO).",
                     "handoff": self._build_handoff(False),
                 }
@@ -1981,6 +2216,7 @@ class ComplianceEngine:
                     for d in futuros
                 ],
                 "conflito_detectado": bool(plan.get("conflito_detectado", False)),
+                "termos_sem_evidencia": termos_sem_evidencia,
                 "top_clausulas_recuperadas": [
                     {"fonte": cl.doc_id, "item": cl.item, "score": sc} for cl, sc in ranked[:4]
                 ],

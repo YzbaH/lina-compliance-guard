@@ -97,6 +97,18 @@
       "supersedes": null,
       "simulate_only": true,
       "adversarial_only": true
+    },
+    {
+      "id": "anexo-operacional-v1.md",
+      "path": "time/anexo-operacional-v1.md",
+      "doc_type": "anexo",
+      "versao": "1.0",
+      "priority": 2,
+      "vigencia_inicio": "2026-01-01",
+      "vigencia_fim": null,
+      "supersedes": null,
+      "simulate_only": false,
+      "adversarial_only": false
     }
   ]
 }
