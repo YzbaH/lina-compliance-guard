@@ -254,65 +254,8 @@
     ];
 
     // =========================================================================
-    // 2. ISOLATED API / STREAMING FUNCTION (EASY TO WIRE TO REAL BACKEND)
+    // 2. API CLIENT (/api/v1/ask)
     // =========================================================================
-
-    /**
-     * Generates a simulated Markdown response based on the user's prompt.
-     * To connect to the real FastAPI backend later, replace the body of `sendMessage()`
-     * with a `fetch("/api/v1/ask", ...)` call and pass chunks to `onChunk`.
-     */
-    function buildSimulatedResponse(prompt, modelId, attachments) {
-      const q = prompt.toLowerCase();
-      const attachNote =
-        attachments && attachments.length > 0
-          ? `\n\n*Anexos recebidos (${attachments.length}):* ${attachments.map((a) => `\`${a.name}\``).join(", ")}.`
-          : "";
-
-      if (q.includes("1980") || q.includes("cota") || q.includes("taxa")) {
-        return (
-          `### Cálculo Determinístico de Cotas\n\nCom base em **\`taxas-v1.md\`** (itens **2.1** e **2.2**), a taxa operacional fixa é de **US$ 10** após a conversão:\n\n` +
-          `| Etapa | Valor | Observação |\n|---|---|---|\n| Valor convertido | US$ 1.980,00 | Bruto |\n| Taxa fixa (item 2.1) | - US$ 10,00 | Tarifa fictícia |\n| Valor líquido | US$ 1.970,00 | Base para cotas |\n| **Total de cotas** | **197 cotas** | Cota a US$ 10,00 |\n\n` +
-          "```python\nfrom decimal import Decimal\n\nbruto = Decimal(\"1980.00\")\ntaxa = Decimal(\"10.00\")\npreco_cota = Decimal(\"10.00\")\ncotas = (bruto - taxa) / preco_cota  # 197\n```" +
-          attachNote
-        );
-      }
-
-      if (q.includes("tabela") || q.includes("compare") || q.includes("v1") || q.includes("v2")) {
-        return (
-          `### Comparativo entre Versões (v1 vs. v2)\n\n` +
-          `| Aspecto | regulamento-v1.md | regulamento-v2.md (Vigente) |\n|---|---|---|\n| Vigência | 01/01/2026 a 30/09/2026 | A partir de 01/10/2026 |\n| Solicitação de resgate (item 7.2) | **60 dias corridos** | **30 dias corridos** |\n| Status na base atual | Histórico | **Vigente** |\n\n` +
-          `Se a consulta tiver data de referência anterior a \`01/10/2026\`, a **v1** é aplicada automaticamente.` +
-          attachNote
-        );
-      }
-
-      if (q.includes("python") || q.includes("código") || q.includes("rag") || q.includes("citação")) {
-        return (
-          `### Verificação de Citação Literal (ALCE-style)\n\nPara evitar que o modelo altere números ou cláusulas, o backend injeta o trecho oficial diretamente do chunk recuperado:\n\n` +
-          "```python\ndef attach_literal_citation(chunks: list[dict], source: str, item: str) -> dict:\n    for chunk in chunks:\n        if chunk[\"source\"] == source and chunk[\"item\"] == item:\n            return {\n                \"fonte\": source,\n                \"item\": item,\n                \"trecho_literal\": chunk[\"text\"],\n                \"verificado\": True,\n            }\n    raise ValueError(\"Cláusula citada não encontrada no corpus vigente.\")\n```\n\n" +
-          `- **Benefício:** garante 100% de fidelidade textual.\n- **Modelo selecionado:** \`${modelId}\`.` +
-          attachNote
-        );
-      }
-
-      if (q.includes("imposto") || q.includes("ir")) {
-        return (
-          `### Lacuna Documental Detectada\n\nNão encontrei regras sobre **Imposto de Renda** na base oficial vigente (**\`faq-v1.md\`, item 4.3**).\n\n` +
-          `- **Ação tomada:** Abstenção segura (política *CK-Only* — sem dedução).\n- **Próximo passo:** Encaminhado para revisão humana.` +
-          attachNote
-        );
-      }
-
-      return (
-        `### Resposta Baseada na Base Oficial (\`${modelId}\`)\n\n` +
-        `Analisei sua solicitação: **"${prompt.slice(0, 120)}"**.\n\n` +
-        `- **Vigência verificada:** \`regulamento-v2.md\` (item **7.2**, a partir de \`01/10/2026\`).\n` +
-        `- **Regra principal:** Pedidos de resgate podem ser solicitados a partir de **30 dias corridos** da aquisição.\n` +
-        `- **Compliance:** Nenhuma regra foi inferida fora dos documentos marcados como \`FICTÍCIO\`.` +
-        attachNote
-      );
-    }
 
     function formatBackendResponse(data) {
       const lines = [];
@@ -381,8 +324,8 @@
         }
       } catch (err) {
         if (err.name === "AbortError") throw err;
-        // Offline fallback when opened without FastAPI server
-        fullText = buildSimulatedResponse(prompt, "lina-compliance", attachments);
+        fullText = "Servidor offline ou inacessível. Inicie o backend FastAPI e tente novamente.";
+        if (onMeta) onMeta({ linaPose: "lina-alerta.png" });
       }
 
       const tokens = fullText.split(/(\s+)/);
