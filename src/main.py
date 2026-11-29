@@ -15,6 +15,7 @@ Exposes:
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import time
@@ -52,6 +53,7 @@ from src.engine import (
 )
 from src.security import (
     BruteForceTracker,
+    OffenderTracker,
     SlidingWindowRateLimiter,
     check_prompt_guard,
     check_waf,
@@ -112,13 +114,36 @@ class SimulateAttackRequest(BaseModel):
 engine = ComplianceEngine()
 rate_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60.0, retry_after=30)
 brute_force_tracker = BruteForceTracker(window_seconds=60.0, block_threshold=3)
+waf_offenders = OffenderTracker(
+    window_seconds=60.0,
+    threshold=int(os.getenv("WAF_BAN_THRESHOLD", "10")),
+    ban_seconds=float(os.getenv("WAF_BAN_SECONDS", "60")),
+)
+scan_offenders = OffenderTracker(
+    window_seconds=60.0,
+    threshold=int(os.getenv("SCAN_BAN_THRESHOLD", "15")),
+    ban_seconds=float(os.getenv("SCAN_BAN_SECONDS", "120")),
+)
+GLOBAL_API_LIMIT = int(os.getenv("GLOBAL_API_LIMIT", "120"))
+MAX_REQUEST_BODY_BYTES = int(os.getenv("MAX_BODY_BYTES", str(64 * 1024)))
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "127.0.0.1"
+    """Return peer IP without blindly trusting forgeable X-Forwarded-For headers.
+    Behind a trusted reverse proxy, run uvicorn with --proxy-headers --forwarded-allow-ips.
+    """
+    return request.client.host if request.client else "unknown"
+
+
+def _is_admin(request: Request) -> bool:
+    token = request.headers.get("x-admin-token", "")
+    return bool(ADMIN_TOKEN) and hmac.compare_digest(token, ADMIN_TOKEN)
+
+
+def _deny(status: int, detail: str, event_type: str, retry_after: int | None = None) -> JSONResponse:
+    headers = {"Retry-After": str(retry_after)} if retry_after else {}
+    return JSONResponse(status_code=status, headers=headers, content={"detail": detail, "event_type": event_type})
 
 
 @asynccontextmanager
@@ -155,9 +180,6 @@ def _extract_json_strings(obj: Any) -> list[str]:
     return found
 
 
-MAX_REQUEST_BODY_BYTES = 64 * 1024  # 64 KB cap in WAF middleware
-
-
 @app.middleware("http")
 async def appsec_waf_middleware(request: Request, call_next):
     path = request.url.path
@@ -165,11 +187,34 @@ async def appsec_waf_middleware(request: Request, call_next):
     ua = request.headers.get("user-agent", "")
     ip_h = hash_ip(_client_ip(request))
 
+    # 0. Temporary ban for repeat WAF or 404-scan offenders
+    for tracker in (waf_offenders, scan_offenders):
+        if tracker.is_banned(ip_h):
+            return _deny(429, "Origem bloqueada temporariamente por atividade suspeita.", "IP_TEMP_BAN", tracker.retry_after(ip_h))
+
+    # 1. Global per-origin rate limit across /api/*
+    if path.startswith("/api/"):
+        allowed, info = rate_limiter.check(ip_h, bucket="global", limit=GLOBAL_API_LIMIT)
+        if not allowed:
+            init_audit_db(DB_PATH)
+            log_security_event(
+                DB_PATH,
+                event_type="RATE_LIMIT_BURST",
+                severity="MEDIUM",
+                endpoint=path,
+                ip_h=ip_h,
+                rule_triggered=f"global_{GLOBAL_API_LIMIT}rpm",
+                http_status=429,
+                payload=f"{request.method} {path}",
+            )
+            return _deny(429, "Limite de requisições excedido. Tente novamente em instantes.", "RATE_LIMIT_BURST", info)
+
+    # 2. Streaming body size cap BEFORE buffering into RAM
     body_text = ""
     decoded_json_text = ""
     if request.method in ("POST", "PUT", "PATCH") and path.startswith("/api/"):
-        raw_body = await request.body()
-        if len(raw_body) > MAX_REQUEST_BODY_BYTES:
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > MAX_REQUEST_BODY_BYTES:
             init_audit_db(DB_PATH)
             log_security_event(
                 DB_PATH,
@@ -177,14 +222,32 @@ async def appsec_waf_middleware(request: Request, call_next):
                 severity="MEDIUM",
                 endpoint=path,
                 ip_h=ip_h,
-                rule_triggered="max_body_64kb",
+                rule_triggered=f"body>{MAX_REQUEST_BODY_BYTES}B",
                 http_status=413,
-                payload=f"bytes={len(raw_body)}",
+                payload=f"content-length={declared}",
             )
-            return JSONResponse(
-                status_code=413,
-                content={"detail": "Corpo da requisição excede o limite de 64 KB."},
-            )
+            return _deny(413, "Corpo da requisição excede o limite permitido.", "PAYLOAD_TOO_LARGE")
+
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_REQUEST_BODY_BYTES:
+                init_audit_db(DB_PATH)
+                log_security_event(
+                    DB_PATH,
+                    event_type="PAYLOAD_TOO_LARGE",
+                    severity="MEDIUM",
+                    endpoint=path,
+                    ip_h=ip_h,
+                    rule_triggered=f"body>{MAX_REQUEST_BODY_BYTES}B",
+                    http_status=413,
+                    payload="stream_exceeded_limit",
+                )
+                return _deny(413, "Corpo da requisição excede o limite permitido.", "PAYLOAD_TOO_LARGE")
+            chunks.append(chunk)
+        raw_body = b"".join(chunks)
+
         body_text = raw_body.decode("utf-8", errors="ignore")
         if body_text.strip().startswith(("{", "[")):
             try:
@@ -197,7 +260,9 @@ async def appsec_waf_middleware(request: Request, call_next):
             return {"type": "http.request", "body": raw_body, "more_body": False}
 
         request._receive = receive  # type: ignore[attr-defined]
+        request._body = raw_body  # type: ignore[attr-defined]
 
+    # 3. Syntactic WAF (SQLi, XSS, path traversal, scanner probes)
     blocked, event_type, rule = check_waf(
         path=path,
         user_agent=ua,
@@ -215,6 +280,18 @@ async def appsec_waf_middleware(request: Request, call_next):
             http_status=403,
             payload=f"{path}?{query_str} {body_text}".strip(),
         )
+        hits, newly_banned = waf_offenders.record(ip_h)
+        if newly_banned:
+            log_security_event(
+                DB_PATH,
+                event_type="IP_TEMP_BAN",
+                severity="CRITICAL",
+                endpoint=path,
+                ip_h=ip_h,
+                rule_triggered=f"waf_reincidente_{hits}_em_60s",
+                http_status=429,
+                payload=f"ultimo_vetor={event_type}",
+            )
         return JSONResponse(
             status_code=403,
             content={
@@ -224,7 +301,28 @@ async def appsec_waf_middleware(request: Request, call_next):
             },
         )
 
-    return await call_next(request)
+    response = await call_next(request)
+
+    # 4. 404 burst scanner detection
+    if response.status_code == 404:
+        hits, newly_banned = scan_offenders.record(ip_h)
+        if newly_banned:
+            init_audit_db(DB_PATH)
+            log_security_event(
+                DB_PATH,
+                event_type="VULN_SCANNER_PROBE",
+                severity="HIGH",
+                endpoint=path,
+                ip_h=ip_h,
+                rule_triggered=f"404_burst_{hits}_em_60s",
+                http_status=404,
+                payload=f"ultimo_caminho={path}",
+            )
+
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    return response
 
 
 @app.get("/", include_in_schema=False)
@@ -611,8 +709,9 @@ async def simulate_attack(payload: SimulateAttackRequest, request: Request):
 
 
 @app.get("/api/v1/logs")
-def get_logs(limit: int = Query(default=30, ge=1, le=200)):
-    return fetch_recent_logs(DB_PATH, limit=limit)
+def get_logs(request: Request, limit: int = Query(default=30, ge=1, le=200)):
+    """Public log view redacts user excerpts unless a valid X-Admin-Token header is provided."""
+    return fetch_recent_logs(DB_PATH, limit=limit, redact=not _is_admin(request))
 
 
 @app.post("/api/v1/security/triage")
