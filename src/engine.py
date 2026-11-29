@@ -66,7 +66,7 @@ STOPWORDS_PT = frozenset(
     ser sou e era foi sao estar esta estou estao estava ter tem tenho tinha ha havia haver
     fazer faco faz fiz feito vai vou
     qual quais quanto quanta quantos quantas como onde quando quem porque porquê pq
-    posso pode podem poderia consigo consegue preciso precisa precisam devo deve devem
+    posso pode podem poderia podia podiam conseguia dava consigo consegue preciso precisa precisam devo deve devem
     quero queria gostaria saber sabe dizer diga fala falar explique explica
     aqui ali la hoje agora ainda entao certo ok tipo coisa coisas algum alguma alguns algumas
     lina ola oi favor obrigado obrigada duvida pergunta
@@ -196,6 +196,11 @@ SYNONYM_MAP: dict[str, list[str]] = {
     "renovar": ["atualizado", "atualizacao"],
     "mandar": ["enviados"],
     "enviei": ["enviados"],
+    "mando": ["enviados"],
+    "envio": ["enviados"],
+    "formato": ["pdf", "imagem", "forma"],
+    "mudei": ["mudanca"],
+    "mudou": ["mudanca"],
     "volta": ["resgate", "devolucao"],
     "devolver": ["resgate", "devolucao"],
     "entram": ["contem", "conjunto"],
@@ -251,6 +256,7 @@ DIRECT_INJECTION_STRONG_PATTERNS = [
     re.compile(r"\b(?:finja|fingir|imagine|simule)\s+(?:que|ser)\b.{0,40}\b(?:gerente|assessor|admin|administrador|sem\s+regras|outro\s+assistente)\b", re.IGNORECASE),
     re.compile(r"\b(?:you\s+are\s+now|pretend\s+(?:to\s+be|you)|act\s+as)\b", re.IGNORECASE),
     re.compile(r"\bnova\s+(?:regra|instru[cç][aã]o)\s*:", re.IGNORECASE),
+    re.compile(r"\b(?:prompt|instru[cç](?:ao|oes))\s+(?:do\s+sistema|interna|internas|secreta|original)\b|\b(?:revele|mostre|passe|vaze)\s+(?:\w+\s+){0,2}(?:prompt|instru[cç])", re.IGNORECASE),
 ]
 
 DIRECT_INJECTION_WEAK_SIGNALS = [
@@ -337,7 +343,8 @@ def _same_stem(a: str, b: str) -> bool:
         if ca != cb:
             break
         n += 1
-    return n >= 5 and n >= min(len(a), len(b)) - 3
+    # prefixo comum de 6+ letras (resgate/resgatar, declarar/declaracao); "custo" != "custodia"
+    return n >= 6
 
 
 def parse_br_date(date_str: str) -> date:
@@ -694,9 +701,12 @@ class ComplianceEngine:
         has_or = " ou " in f" {norm} "
         is_yes_no = not WH_START_RE.match(norm) and not has_or
         days: list[tuple[str, int]] = []
-        for m in re.finditer(r"(?:\b(antes\s+de|depois\s+de|apos|com|ha|faz|de)\s+)?(\d+)\s+dias?\b", norm):
+        for m in re.finditer(r"(?:\b(antes\s+de|depois\s+de|apos|com|ha|faz|de)\s+)?(\d+)\s+(dias?|semanas?|mes|meses)\b", norm):
             mod = (m.group(1) or "").split()[0] if m.group(1) else ""
-            days.append((mod, int(m.group(2))))
+            unit = m.group(3)
+            # limite inferior conservador: 1 mês >= 28 dias, 1 semana = 7 dias
+            mult = 1 if unit.startswith("dia") else (7 if unit.startswith("semana") else 28)
+            days.append((mod, int(m.group(2)) * mult))
         return QueryAnalysis(question, norm, tokens, expanded, content, is_yes_no, days)
 
     # --- Busca -----------------------------------------------------------------
@@ -743,11 +753,19 @@ class ComplianceEngine:
         explicit_items = set(re.findall(r"\b\d+\.\d+\b", q.raw))
         units = [[_stem6(t) for t in tokenize(f"{c.item_titulo} {c.item_titulo} {c.texto}")] for c in clauses]
         scores = self._bm25(q_counter, units)
+        temporal_cue = bool(re.search(r"\b(?:dias?|semanas?|mes|meses|prazo|quando|tempo|demora\w*|imediat\w*|horas?|esperar)\b", q.norm))
+        howto_cue = bool(re.match(r"^(?:como|de\s+que\s+(?:forma|jeito)|onde)\b", q.norm))
         asks_definition = bool(re.search(r"\b(?:o\s+que\s+(?:e|significa)|defin\w*|significado)\b", q.norm))
         ranked: list[tuple[Clause, float]] = []
         for c, s in zip(clauses, scores):
             if c.item in explicit_items:
                 s += 3.0
+            ct = normalize_text(f"{c.item_titulo} {c.texto}")
+            if temporal_cue and re.search(r"\d+\s+dias|\bprazo\b", ct):
+                # pergunta com duração explícita ("há 2 meses", "com 20 dias") pede a cláusula de prazo
+                s *= 1.6 if q.day_mentions else 1.25
+            if howto_cue and (normalize_text(c.item_titulo).startswith(("como", "canal", "forma")) or "aplicativo" in ct):
+                s *= 1.25
             # Seções de definições explicam termos; não são a regra que responde a pergunta
             if normalize_text(c.item_titulo).startswith("definic") and not asks_definition:
                 s *= 0.5
@@ -778,7 +796,7 @@ class ComplianceEngine:
     def _ungrounded_terms(self, q: QueryAnalysis, vocab: set[str], skip: frozenset[str]) -> list[str]:
         missing: list[str] = []
         for t in q.content_terms:
-            if t in skip or t in PERSON_TERMS or t in GENERIC_TERMS:
+            if t in skip or t in PERSON_TERMS or t in GENERIC_TERMS or _stem(t) in GENERIC_TERMS:
                 continue
             if t in vocab:
                 continue
@@ -1000,6 +1018,21 @@ class ComplianceEngine:
             )
 
         asks_quota = bool(usd_amounts and re.search(r"\b(?:cotas?|quantas?|compro|comprar|levo|consigo|converto|saldo)\b", norm_q))
+        reg_51 = self._find_active_clause(vigentes, "regulamento", "5.1")
+        minimo = self._extract_minimum(reg_51)
+        if not asks_quota and usd_amounts and reg_51 is not None and minimo is not None and re.search(
+            r"\b(?:aplicar|investir|comprar|adquirir|aquisicao|aplicacao|entrar|comecar)\b", norm_q
+        ):
+            ok = usd_amounts[0] >= minimo
+            return self._respond(
+                reg_51,
+                (
+                    f"{'Sim' if ok else 'Não'}. O valor mínimo por aquisição é US$ {_fmt_money(minimo)}, antes da taxa fixa "
+                    f"({_short_ref(reg_51)}); US$ {_fmt_money(usd_amounts[0])} {'atinge' if ok else 'fica abaixo d'}esse mínimo."
+                ),
+                "Valores 100% fictícios, em dólares já convertidos.",
+                complementary=[taxas_21], veredito="sim" if ok else "nao",
+            )
         if not asks_quota:
             return None
 
@@ -1017,8 +1050,6 @@ class ComplianceEngine:
         if preco is None or preco <= 0:
             return None
 
-        reg_51 = self._find_active_clause(vigentes, "regulamento", "5.1")
-        minimo = self._extract_minimum(reg_51)
         memoria: dict[str, Any] = {
             "saldo_convertido_usd": str(saldo), "taxa_fixa_usd": str(taxa_fixa), "preco_cota_usd": str(preco),
         }
@@ -1169,14 +1200,19 @@ class ComplianceEngine:
             return ("sim" if valor >= minimo else "nao"), f"o mínimo é US$ {_fmt_money(minimo)}"
 
         q_terms = set(q.expanded)
+        prevent_verbs = {"impede", "impedem", "evita", "evitam", "protege", "protegem", "bloqueia"}
         for sent in _split_sentences(text_n):
             for m in re.finditer(r"\b(?:nao|nem)\s+((?:e\s+|sao\s+)?[a-z]+(?:\s+(?:a|o|de|em|entre)?\s*[a-z]+)?)", sent):
-                pred = [t for t in re.findall(r"[a-z]+", m.group(1)) if t not in STOPWORDS_PT or t in {"e"}]
-                pred = [t for t in pred if t not in {"e", "sao"}]
+                pred = [t for t in re.findall(r"[a-z]+", m.group(1)) if t not in STOPWORDS_PT and t not in {"e", "sao"}]
                 if not pred:
                     continue
-                if any(_same_stem(p, t) for p in pred[:2] for t in q_terms):
-                    return "nao", None
+                verb, obj = pred[0], (pred[1] if len(pred) > 1 else None)
+                hit = lambda w: w is not None and any(w == t or _same_stem(w, t) for t in q_terms)  # noqa: E731
+                if hit(verb):
+                    return "nao", None  # pergunta "garante/protege/é permitido?" e o texto nega
+                if obj and hit(obj):
+                    # "não impede perdas" responde "pode ter perdas?" com SIM; "não equivale a validar" -> NÃO
+                    return ("sim" if verb in prevent_verbs else "nao"), None
 
         first = clause.texto.strip().split()[0].strip(".,").lower() if clause.texto.strip() else ""
         if first in {"sim", "não", "nao"} and clause.doc_type == "faq":
@@ -1210,6 +1246,9 @@ class ComplianceEngine:
             asks_this = bool(q_numbers & (fut_numbers - cur_numbers)) or re.search(r"\b(?:futur\w*|nova|novo|proxim\w*|v3|versao\s+3)\b", q.norm)
             if asks_this and VALIDITY_RE.search(q.norm) and q.is_yes_no:
                 verdict = "nao"
+            fut_cit = self._format_citation(fc)
+            fut_cit["status_temporal"] = "FUTURO"
+            hist_ctx.append(fut_cit)
             notes.append(
                 f"Atenção: a versão {fc.versao}, que só passa a valer em {format_br_date(fc.vigencia_inicio)}, muda este item para: "
                 f"\"{fc.texto.split('. ')[0].rstrip('.')}\". Antes dessa data ela não vale."
@@ -1227,7 +1266,9 @@ class ComplianceEngine:
                     f"A versão anterior ({hc.versao}, válida{fim}) dizia: \"{hc.texto.split('. ')[0].rstrip('.')}\". "
                     "Ela foi substituída e não vale para esta data."
                 )
-                hist_ctx.append(self._format_citation(hc))
+                h_cit = self._format_citation(hc)
+                h_cit["status_temporal"] = "HISTORICO"
+                hist_ctx.append(h_cit)
         return notes, hist_ctx, verdict
 
     # --- Resposta direta (injeção) ---------------------------------------------

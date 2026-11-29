@@ -493,7 +493,7 @@ def triage_logs(db_path: Path, limit: int = 40) -> dict[str, Any]:
     banned = counts.get("IP_TEMP_BAN", 0)
     det_resumo = (
         f"Entre {first_ts} e {last_ts} houve {len(events)} eventos de segurança (severidade {overall_sev}): "
-        f"{vector_summary}. A origem mais ativa foi {top_ip}, com {top_ip_hits} eventos"
+        f"{vector_summary}. A origem mais ativa foi {top_ip}, com {top_ip_hits} evento{'s' if top_ip_hits != 1 else ''}"
         + (f", e {banned} bloqueio(s) temporário(s) já foram aplicados." if banned else ".")
         + " Nenhum evento indica dado exposto: os ataques foram barrados antes do motor."
     )
