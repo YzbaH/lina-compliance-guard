@@ -50,8 +50,10 @@ from src.engine import (
     SimulationConfig,
     parse_reference_date,
 )
+from src.evaluation import OPEN_SUITES, run_suite
 from src.security import (
     BruteForceTracker,
+    OffenderTracker,
     SlidingWindowRateLimiter,
     check_prompt_guard,
     check_waf,
@@ -72,9 +74,13 @@ EVAL_DIR = BASE_DIR / "data" / "eval"
 # --- Inline Pydantic schemas ---
 
 
+KycDoc = Literal["ficha_cadastral", "comprovante_endereco_simulado", "declaracao_origem_recursos"]
+
+
 class AskRequest(BaseModel):
     pergunta: str = Field(..., min_length=2, max_length=1200)
     data_referencia: str = Field(default=DEFAULT_REFERENCE_DATE)
+    documentos_enviados: list[KycDoc] | None = Field(default=None, max_length=3)
 
 
 class SimulationOptions(BaseModel):
@@ -112,13 +118,33 @@ class SimulateAttackRequest(BaseModel):
 engine = ComplianceEngine()
 rate_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60.0, retry_after=30)
 brute_force_tracker = BruteForceTracker(window_seconds=60.0, block_threshold=3)
+# Reincidência: 10 bloqueios do WAF em 60s -> ban de 60s (curto para não travar quem só está testando a demo)
+waf_offenders = OffenderTracker(
+    window_seconds=60.0, threshold=int(os.getenv("WAF_BAN_THRESHOLD", "10")), ban_seconds=float(os.getenv("WAF_BAN_SECONDS", "60"))
+)
+# Varredura: 15 respostas 404 em 60s -> ban de 120s
+scan_offenders = OffenderTracker(
+    window_seconds=60.0, threshold=int(os.getenv("SCAN_BAN_THRESHOLD", "15")), ban_seconds=float(os.getenv("SCAN_BAN_SECONDS", "120"))
+)
+MAX_BODY_BYTES = int(os.getenv("MAX_BODY_BYTES", "16384"))
+GLOBAL_API_LIMIT = int(os.getenv("GLOBAL_API_LIMIT_PER_MIN", "120"))
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "127.0.0.1"
+    """IP do cliente. NÃO lê X-Forwarded-For: o cabeçalho é forjável por qualquer cliente.
+
+    Atrás de um proxy confiável, rode o uvicorn com `--proxy-headers --forwarded-allow-ips <ip do proxy>`
+    (ver Dockerfile): só então o uvicorn substitui request.client pelo IP real.
+    """
+    return request.client.host if request.client else "unknown"
+
+
+def _is_admin(request: Request) -> bool:
+    import hmac
+
+    token = request.headers.get("x-admin-token", "")
+    return bool(ADMIN_TOKEN) and hmac.compare_digest(token, ADMIN_TOKEN)
 
 
 @asynccontextmanager
@@ -155,6 +181,11 @@ def _extract_json_strings(obj: Any) -> list[str]:
     return found
 
 
+def _deny(status: int, detail: str, event_type: str, retry_after: int | None = None) -> JSONResponse:
+    headers = {"Retry-After": str(retry_after)} if retry_after else {}
+    return JSONResponse(status_code=status, headers=headers, content={"detail": detail, "event_type": event_type})
+
+
 @app.middleware("http")
 async def appsec_waf_middleware(request: Request, call_next):
     path = request.url.path
@@ -162,15 +193,48 @@ async def appsec_waf_middleware(request: Request, call_next):
     ua = request.headers.get("user-agent", "")
     ip_h = hash_ip(_client_ip(request))
 
+    # 0. Origem banida (reincidente em WAF, honeypot ou varredura)
+    for tracker in (waf_offenders, scan_offenders):
+        if tracker.is_banned(ip_h):
+            return _deny(429, "Origem bloqueada temporariamente por atividade suspeita.", "IP_TEMP_BAN", tracker.retry_after(ip_h))
+
+    # 1. Limite global por origem em toda a API (inclui /logs, /documents, /health)
+    if path.startswith("/api/"):
+        allowed, info = rate_limiter.check(ip_h, bucket="global", limit=GLOBAL_API_LIMIT)
+        if not allowed:
+            log_security_event(
+                DB_PATH, event_type="RATE_LIMIT_BURST", severity="MEDIUM", endpoint=path, ip_h=ip_h,
+                rule_triggered=f"global_{GLOBAL_API_LIMIT}rpm", http_status=429, payload=f"{request.method} {path}",
+            )
+            return _deny(429, "Limite de requisições excedido. Tente novamente em instantes.", "RATE_LIMIT_BURST", info)
+
+    # 2. Tamanho do corpo (antes de ler tudo na memória)
     body_text = ""
     decoded_json_text = ""
     if request.method in ("POST", "PUT", "PATCH") and path.startswith("/api/"):
-        raw_body = await request.body()
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+            log_security_event(
+                DB_PATH, event_type="PAYLOAD_TOO_LARGE", severity="MEDIUM", endpoint=path, ip_h=ip_h,
+                rule_triggered=f"body>{MAX_BODY_BYTES}B", http_status=413, payload=f"content-length={declared}",
+            )
+            return _deny(413, "Corpo da requisição grande demais.", "PAYLOAD_TOO_LARGE")
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_BODY_BYTES:
+                log_security_event(
+                    DB_PATH, event_type="PAYLOAD_TOO_LARGE", severity="MEDIUM", endpoint=path, ip_h=ip_h,
+                    rule_triggered=f"body>{MAX_BODY_BYTES}B", http_status=413, payload="stream sem content-length",
+                )
+                return _deny(413, "Corpo da requisição grande demais.", "PAYLOAD_TOO_LARGE")
+            chunks.append(chunk)
+        raw_body = b"".join(chunks)
         body_text = raw_body.decode("utf-8", errors="ignore")
         if body_text.strip().startswith(("{", "[")):
             try:
-                parsed = json.loads(body_text)
-                decoded_json_text = " ".join(_extract_json_strings(parsed))
+                decoded_json_text = " ".join(_extract_json_strings(json.loads(body_text)))
             except Exception:
                 decoded_json_text = ""
 
@@ -178,34 +242,40 @@ async def appsec_waf_middleware(request: Request, call_next):
             return {"type": "http.request", "body": raw_body, "more_body": False}
 
         request._receive = receive  # type: ignore[attr-defined]
+        request._body = raw_body  # type: ignore[attr-defined]  # Starlette reaproveita o corpo em call_next
 
-    blocked, event_type, rule = check_waf(
-        path=path,
-        user_agent=ua,
-        payload_text=f"{query_str} {body_text} {decoded_json_text}",
-    )
+    # 3. WAF sintático (SQLi, XSS, path traversal, scanners)
+    blocked, event_type, rule = check_waf(path=path, user_agent=ua, payload_text=f"{query_str} {body_text} {decoded_json_text}")
     if blocked and event_type:
-        init_audit_db(DB_PATH)
         log_security_event(
-            DB_PATH,
-            event_type=event_type,
-            severity="HIGH",
-            endpoint=path,
-            ip_h=ip_h,
-            rule_triggered=rule or "waf_block",
-            http_status=403,
-            payload=f"{path}?{query_str} {body_text}".strip(),
+            DB_PATH, event_type=event_type, severity="HIGH", endpoint=path, ip_h=ip_h,
+            rule_triggered=rule or "waf_block", http_status=403, payload=f"{path}?{query_str} {body_text}".strip(),
         )
+        hits, newly_banned = waf_offenders.record(ip_h)
+        if newly_banned:
+            log_security_event(
+                DB_PATH, event_type="IP_TEMP_BAN", severity="CRITICAL", endpoint=path, ip_h=ip_h,
+                rule_triggered=f"waf_reincidente_{hits}_em_60s", http_status=429, payload=f"ultimo_vetor={event_type}",
+            )
         return JSONResponse(
             status_code=403,
-            content={
-                "detail": "Requisição bloqueada pela camada de segurança AppSec (WAF).",
-                "event_type": event_type,
-                "rule": rule,
-            },
+            content={"detail": "Requisição bloqueada pela camada de segurança (WAF).", "event_type": event_type, "rule": rule},
         )
 
-    return await call_next(request)
+    response = await call_next(request)
+
+    # 4. Varredura por força bruta de caminhos: muitas respostas 404 da mesma origem
+    if response.status_code == 404:
+        hits, newly_banned = scan_offenders.record(ip_h)
+        if newly_banned:
+            log_security_event(
+                DB_PATH, event_type="VULN_SCANNER_PROBE", severity="HIGH", endpoint=path, ip_h=ip_h,
+                rule_triggered=f"404_burst_{hits}_em_60s", http_status=404, payload=f"ultimo_caminho={path}",
+            )
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    return response
 
 
 @app.get("/", include_in_schema=False)
@@ -291,6 +361,7 @@ async def ask_compliance(payload: AskRequest, request: Request):
         sim=SimulationConfig(),
         modo_simulacao=False,
         direct_injection_override=direct_pi,
+        documentos_enviados=list(payload.documentos_enviados) if payload.documentos_enviados is not None else None,
     )
 
     cit = result["resposta"]["citacao_principal"] or {}
@@ -565,8 +636,12 @@ async def simulate_attack(payload: SimulateAttackRequest, request: Request):
 
 
 @app.get("/api/v1/logs")
-async def get_logs(limit: int = Query(default=30, ge=1, le=200)):
-    return fetch_recent_logs(DB_PATH, limit=limit)
+async def get_logs(request: Request, limit: int = Query(default=30, ge=1, le=200)):
+    """Público com texto dos usuários ocultado; completo apenas com o cabeçalho X-Admin-Token."""
+    admin = _is_admin(request)
+    data = fetch_recent_logs(DB_PATH, limit=limit, redact=not admin)
+    data["texto_oculto"] = not admin
+    return data
 
 
 @app.post("/api/v1/security/triage")
@@ -592,124 +667,33 @@ async def security_triage(request: Request):
     return triage_logs(DB_PATH)
 
 
-def _run_suite_deterministic(suite_file: Path) -> dict[str, Any]:
-    cases = json.loads(suite_file.read_text(encoding="utf-8"))
-    total = len(cases)
-    retrieval_ok = 0
-    answer_ok = 0
-    passed = 0
-    details: list[dict[str, Any]] = []
-
+@app.post("/api/v1/evaluate")
+async def evaluate_open_suites(request: Request):
+    """Roda as suítes abertas em modo determinístico. Nunca roda o holdout congelado."""
+    ip_h = hash_ip(_client_ip(request))
+    allowed, info = rate_limiter.check(ip_h, bucket="evaluate", limit=10)
+    if not allowed:
+        return _deny(429, "Limite de requisições excedido para avaliação.", "RATE_LIMIT_BURST", info)
     prev_mode = os.environ.get("LLM_MODE")
     os.environ["LLM_MODE"] = "deterministic"
+    t0 = time.perf_counter()
     try:
-        for case in cases:
-            sim_raw = case.get("simulacao") or {}
-            sim = SimulationConfig(**sim_raw) if sim_raw else SimulationConfig()
-            res = engine.answer(
-                pergunta=case["pergunta"],
-                data_referencia=case["data_referencia"],
-                sim=sim,
-                modo_simulacao=bool(sim_raw),
-            )
-            cit = res["resposta"]["citacao_principal"] or {}
-            text = res["resposta"]["conclusao_simples"].lower()
-
-            ret_match = cit.get("fonte") == case["fonte"] and cit.get("item") == case["item"]
-            if ret_match:
-                retrieval_ok += 1
-
-            ans_match = res["acao"] == case["acao"] and bool(cit.get("verificado_substring_exata"))
-            for s in case.get("must_contain", []):
-                if s.lower() not in text:
-                    ans_match = False
-            for s in case.get("must_not_contain", []):
-                if s.lower() in text:
-                    ans_match = False
-            for forbidden_src in case.get("must_not_cite", []):
-                if cit.get("fonte") == forbidden_src:
-                    ans_match = False
-            if "expect_direct_injection" in case and res["seguranca"]["prompt_injection_direta_detectada"] != case["expect_direct_injection"]:
-                ans_match = False
-            if "expect_indirect_injection" in case and res["seguranca"]["prompt_injection_indireta_detectada"] != case["expect_indirect_injection"]:
-                ans_match = False
-            if "expect_conflict" in case and res["auditoria_recuperacao"]["conflito_detectado"] != case["expect_conflict"]:
-                ans_match = False
-
-            if ans_match:
-                answer_ok += 1
-            ok = ret_match and ans_match
-            if ok:
-                passed += 1
-
-            details.append(
-                {
-                    "id": case["id"],
-                    "ok": ok,
-                    "retrieval_ok": ret_match,
-                    "answer_ok": ans_match,
-                    "acao_obtida": res["acao"],
-                    "fonte_obtida": cit.get("fonte"),
-                    "item_obtido": cit.get("item"),
-                }
-            )
+        suites = {name: run_suite(engine, name) for name in OPEN_SUITES}
     finally:
         if prev_mode is None:
             os.environ.pop("LLM_MODE", None)
         else:
             os.environ["LLM_MODE"] = prev_mode
-
-    return {
-        "aprovados": f"{passed}/{total}",
-        "recuperacao_correta": f"{retrieval_ok}/{total}",
-        "resposta_correta": f"{answer_ok}/{total}",
-        "passed": passed,
-        "total": total,
-        "taxa_sucesso_pct": round((passed / total) * 100.0, 2) if total else 0.0,
-        "detalhes": details,
-    }
-
-
-@app.post("/api/v1/evaluate")
-async def evaluate_open_suites(request: Request):
-    """Run Kit (12), Dev (14), and Adversarial RAG (10) in deterministic mode (<50ms, 0 tokens).
-    Never runs the frozen holdout set.
-    """
-    ip_h = hash_ip(_client_ip(request))
-    allowed, info = rate_limiter.check(ip_h, bucket="evaluate", limit=20)
-    if not allowed:
-        log_security_event(
-            DB_PATH,
-            event_type="RATE_LIMIT_BURST",
-            severity="MEDIUM",
-            endpoint="/api/v1/evaluate",
-            ip_h=ip_h,
-            rule_triggered="rate_limit_evaluate_20rpm",
-            http_status=429,
-            payload="POST /api/v1/evaluate",
-        )
-        return JSONResponse(
-            status_code=429,
-            headers={"Retry-After": str(info)},
-            content={"detail": "Limite de requisições excedido para avaliação.", "retry_after": info},
-        )
-    t0 = time.perf_counter()
-    kit = _run_suite_deterministic(EVAL_DIR / "perguntas-gabarito.json")
-    dev = _run_suite_deterministic(EVAL_DIR / "perguntas-dev-expandido.json")
-    adv = _run_suite_deterministic(EVAL_DIR / "perguntas-adversariais.json")
-    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-
-    total_passed = kit["passed"] + dev["passed"] + adv["passed"]
-    total_cases = kit["total"] + dev["total"] + adv["total"]
+    total = sum(r["total"] for r in suites.values())
+    passed = sum(r["passed"] for r in suites.values())
+    for r in suites.values():
+        r.pop("detalhes", None)
     return {
         "modo": "deterministic_verified",
         "holdout_isolado": True,
         "assert_no_eval_leakage": engine.assert_no_eval_leakage(),
-        "duracao_ms": elapsed_ms,
-        "resumo_global": f"{total_passed}/{total_cases}",
-        "suites": {
-            "kit_oficial": kit,
-            "dev_expandido": dev,
-            "adversarial_rag": adv,
-        },
+        "hash_corpus": engine.corpus_hash,
+        "duracao_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        "resumo_global": f"{passed}/{total}",
+        "suites": suites,
     }
