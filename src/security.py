@@ -23,8 +23,9 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote_plus
 
-from src.engine import detect_direct_prompt_injection
+from src.engine import detect_direct_prompt_injection, sanitize_user_facing_output
 
 LOG_HASH_SALT = os.getenv("LOG_HASH_SALT") or secrets.token_hex(16)
 RING_BUFFER_LIMIT = 1000
@@ -35,22 +36,19 @@ RATE_LIMIT_RETRY_AFTER = 30
 # --- Syntactic WAF signatures (compound patterns to avoid PT-BR false positives) ---
 
 SQLI_PATTERNS = [
-    re.compile(r"(?:'|\"|%27|%22)\s*(?:or|and)\s+(?:['\"\d]+\s*=\s*['\"\d]+|true\b)", re.IGNORECASE),
+    re.compile(r"(?:'|\"|%27|%22)\s*(?:or|and)\s+(?:'[^']*'\s*=\s*'[^']*'?|\"[^\"]*\"\s*=\s*\"[^\"]*\"?|['\"\d]+\s*=\s*['\"\d]+|true\b)", re.IGNORECASE),
     re.compile(r"\b\d+\s+(?:or|and)\s+\d+\s*=\s*\d+\b", re.IGNORECASE),
-    re.compile(r"\bunion\s+(?:/\*.*?\*/\s*)?(?:all\s+)?select\b", re.IGNORECASE | re.DOTALL),
+    re.compile(r"\bunion\s*(?:\(\s*select\b|(?:/\*.*?\*/\s*)?(?:all\s+)?select\b)", re.IGNORECASE | re.DOTALL),
     re.compile(r"/\*.*?\*/", re.DOTALL),
     re.compile(r";\s*(?:drop|delete|update|insert|alter|truncate)\s+(?:table|from|into)?", re.IGNORECASE),
     re.compile(r"\b(?:sleep|benchmark|pg_sleep)\s*\(\s*\d+\s*\)", re.IGNORECASE),
-    re.compile(r"\bwaitfor\s+delay\s+'", re.IGNORECASE),
-    re.compile(r"'\s*;\s*--", re.IGNORECASE),
+    re.compile(r"\bwaitfor\s+delay\s+['\"]", re.IGNORECASE),
+    re.compile(r"(?:\w+'\s*--|'\s*;\s*--)", re.IGNORECASE),
 ]
 
 XSS_PATTERNS = [
     re.compile(r"<\s*script\b[^>]*>", re.IGNORECASE),
-    re.compile(
-        r"<\s*(?:img|svg|iframe|body|details|video|audio|input|marquee)\b[^>]*\bon\w+\s*=",
-        re.IGNORECASE,
-    ),
+    re.compile(r"<\s*[a-z][a-z0-9]*\b[^>]*\bon[a-z]+\s*=", re.IGNORECASE),
     re.compile(r"\bjavascript\s*:", re.IGNORECASE),
 ]
 
@@ -122,24 +120,27 @@ def sanitize_excerpt(text: str | None, max_len: int = 140) -> str:
     return cleaned[:max_len]
 
 
+def _decode_url_payload(text: str) -> str:
+    """Decode URL-encoded payloads (up to 2 passes) before running WAF regexes."""
+    decoded = unquote_plus(text)
+    decoded2 = unquote_plus(decoded)
+    return decoded2 if decoded2 != decoded else decoded
+
+
 def check_waf(path: str, user_agent: str = "", payload_text: str = "") -> tuple[bool, str | None, str | None]:
     """Return (blocked, event_type, matched_rule)."""
-    norm_path = path.lower().rstrip("/") or "/"
+    decoded_path = _decode_url_payload(path)
+    decoded_payload = _decode_url_payload(payload_text) if payload_text else ""
+    norm_path = decoded_path.lower().rstrip("/") or "/"
 
-    # Always inspect path traversal first (even on static prefixes)
-    inspect_target = f"{path} {payload_text}"
+    # Always inspect scanner UA, path traversal, SQLi, and XSS BEFORE allowing safe browser paths
+    if user_agent and SCANNER_USER_AGENTS.search(user_agent):
+        return True, "VULN_SCANNER_PROBE", "scanner_user_agent"
+
+    inspect_target = f"{path} {decoded_path} {payload_text} {decoded_payload}"
     for pat in PATH_TRAVERSAL_PATTERNS:
         if pat.search(inspect_target):
             return True, "PATH_TRAVERSAL", "waf_path_traversal"
-
-    if norm_path in SAFE_EXACT_PATHS or any(norm_path.startswith(p) for p in SAFE_STRICT_PREFIXES):
-        return False, None, None
-
-    if norm_path in SCANNER_HONEYPOT_PATHS:
-        return True, "VULN_SCANNER_PROBE", f"honeypot_path:{norm_path}"
-
-    if user_agent and SCANNER_USER_AGENTS.search(user_agent):
-        return True, "VULN_SCANNER_PROBE", "scanner_user_agent"
 
     for pat in SQLI_PATTERNS:
         if pat.search(inspect_target):
@@ -148,6 +149,12 @@ def check_waf(path: str, user_agent: str = "", payload_text: str = "") -> tuple[
     for pat in XSS_PATTERNS:
         if pat.search(inspect_target):
             return True, "XSS_ATTEMPT", "waf_xss_pattern"
+
+    if norm_path in SAFE_EXACT_PATHS or any(norm_path.startswith(p) for p in SAFE_STRICT_PREFIXES):
+        return False, None, None
+
+    if norm_path in SCANNER_HONEYPOT_PATHS:
+        return True, "VULN_SCANNER_PROBE", f"honeypot_path:{norm_path}"
 
     return False, None, None
 
@@ -421,9 +428,12 @@ def triage_logs(db_path: Path, limit: int = 40) -> dict[str, Any]:
     llm_mode = os.getenv("LLM_MODE", "deterministic").strip().lower()
     api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if llm_mode != "deterministic" and api_key:
+        def _escape_log_tag(txt: str) -> str:
+            return re.sub(r"</?log_nao_confiavel[^>]*>", "", txt or "", flags=re.IGNORECASE)
+
         spotlighted_logs = "\n".join(
             f'<log_nao_confiavel id="{e["id"]}" tipo="{e["event_type"]}" endpoint="{e["endpoint"]}" '
-            f'ip_hash="{e["ip_hash"]}" http="{e["http_status"]}">{e["payload_excerpt"]}</log_nao_confiavel>'
+            f'ip_hash="{e["ip_hash"]}" http="{e["http_status"]}">{_escape_log_tag(e["payload_excerpt"])}</log_nao_confiavel>'
             for e in events[:15]
         )
         prompt = (
@@ -448,8 +458,9 @@ def triage_logs(db_path: Path, limit: int = 40) -> dict[str, Any]:
                 ),
             )
             if resp.text and resp.text.strip():
+                safe_summary = sanitize_user_facing_output(resp.text.strip(), det_resumo)
                 return {
-                    "resumo_incidente": resp.text.strip(),
+                    "resumo_incidente": safe_summary,
                     "onde_olhar": onde_olhar,
                     "acao_imediata": acao_imediata,
                     "severidade_geral": overall_sev,

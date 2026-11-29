@@ -155,6 +155,9 @@ def _extract_json_strings(obj: Any) -> list[str]:
     return found
 
 
+MAX_REQUEST_BODY_BYTES = 64 * 1024  # 64 KB cap in WAF middleware
+
+
 @app.middleware("http")
 async def appsec_waf_middleware(request: Request, call_next):
     path = request.url.path
@@ -166,6 +169,22 @@ async def appsec_waf_middleware(request: Request, call_next):
     decoded_json_text = ""
     if request.method in ("POST", "PUT", "PATCH") and path.startswith("/api/"):
         raw_body = await request.body()
+        if len(raw_body) > MAX_REQUEST_BODY_BYTES:
+            init_audit_db(DB_PATH)
+            log_security_event(
+                DB_PATH,
+                event_type="PAYLOAD_TOO_LARGE",
+                severity="MEDIUM",
+                endpoint=path,
+                ip_h=ip_h,
+                rule_triggered="max_body_64kb",
+                http_status=413,
+                payload=f"bytes={len(raw_body)}",
+            )
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "Corpo da requisição excede o limite de 64 KB."},
+            )
         body_text = raw_body.decode("utf-8", errors="ignore")
         if body_text.strip().startswith(("{", "[")):
             try:
@@ -316,6 +335,16 @@ async def simulate_compliance(payload: SimulateRequest, request: Request):
     ip_h = hash_ip(_client_ip(request))
     allowed, info = rate_limiter.check(ip_h, bucket="default")
     if not allowed:
+        log_security_event(
+            DB_PATH,
+            event_type="RATE_LIMIT_BURST",
+            severity="MEDIUM",
+            endpoint="/api/v1/simulate",
+            ip_h=ip_h,
+            rule_triggered="rate_limit_60rpm",
+            http_status=429,
+            payload=payload.pergunta,
+        )
         return JSONResponse(
             status_code=429,
             headers={"Retry-After": str(info)},
@@ -419,6 +448,23 @@ async def honeypot_admin_login(payload: AdminLoginRequest, request: Request):
 async def simulate_attack(payload: SimulateAttackRequest, request: Request):
     """Run controlled AppSec/RAG attack demos in isolated sim_attack_bucket (never blocks evaluator)."""
     ip_h = hash_ip(_client_ip(request))
+    allowed, info = rate_limiter.check(ip_h, bucket="sim_attack_endpoint", limit=30)
+    if not allowed:
+        log_security_event(
+            DB_PATH,
+            event_type="RATE_LIMIT_BURST",
+            severity="MEDIUM",
+            endpoint="/api/v1/security/simulate-attack",
+            ip_h=ip_h,
+            rule_triggered="rate_limit_sim_attack_30rpm",
+            http_status=429,
+            payload=f"attack_type={payload.attack_type}",
+        )
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(info)},
+            content={"detail": "Limite de simulações de ataque excedido.", "retry_after": info},
+        )
     atype = payload.attack_type
 
     if atype == "SQL_INJECTION":
