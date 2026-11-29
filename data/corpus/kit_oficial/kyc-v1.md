@@ -7,3 +7,9 @@ O conjunto de teste contém ficha cadastral, comprovante de endereço simulado e
 
 ## 3.2 Pendência
 Documento ausente gera pedido de complementação; divergência entre documentos gera revisão humana. Receber arquivos não equivale a validar identidade.
+
+## 3.3 Atualização cadastral
+O cadastro deve ser atualizado a cada 12 meses ou sempre que houver mudança de endereço.
+
+## 3.4 Forma de envio
+Os documentos de teste são enviados pelo aplicativo fictício Horizonte, em PDF ou imagem.

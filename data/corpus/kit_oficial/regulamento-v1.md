@@ -5,5 +5,20 @@ Versão: 1.0. Vigência no cenário: 01/01/2026 a 30/09/2026. Documento históri
 ## 1.1 Natureza
 Estrutura inventada exclusivamente para testes. Os documentos não descrevem a Glina nem um produto de investimento real.
 
+## 1.2 Definições
+Cotista é a pessoa cadastrada que detém cotas da Estrutura. Aquisição é a compra de cotas com saldo já convertido em dólares. Resgate é o pedido de devolução do valor das cotas.
+
+## 5.1 Aquisição mínima
+Cada aquisição deve ter valor mínimo de US$ 50, considerado antes do desconto da taxa fixa.
+
+## 5.2 Canal de aquisição
+As aquisições são feitas pelo aplicativo fictício Horizonte e exigem cadastro completo conforme a política KYC.
+
+## 7.1 Como solicitar o resgate
+O cotista solicita o resgate pelo aplicativo fictício Horizonte, informando a quantidade de cotas.
+
 ## 7.2 Resgate
 O pedido de resgate pode ser apresentado a partir de 60 dias corridos após a aquisição. Esse é o prazo para solicitar, não uma promessa de liquidação imediata.
+
+## 8.1 Transferência de cotas
+Não é permitida a transferência de cotas entre cotistas.
