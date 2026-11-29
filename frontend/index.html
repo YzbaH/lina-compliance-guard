@@ -198,21 +198,26 @@
 
     /**
      * Connects to the real FastAPI backend (`POST /api/v1/ask`) and streams the response.
-     * Falls back to local simulation only if the backend is unreachable (e.g. file://).
+     * Never fabricates an answer locally when the backend is unreachable.
      */
-    async function sendMessage({ prompt, refDate, attachments, signal, onChunk, onMeta }) {
+    const KYC_DOC_OPTIONS = [
+      { key: "ficha_cadastral", label: "Ficha cadastral" },
+      { key: "comprovante_endereco_simulado", label: "Comprovante de endereço (simulado)" },
+      { key: "declaracao_origem_recursos", label: "Declaração de origem dos recursos" },
+    ];
+
+    async function sendMessage({ prompt, refDate, kycDocs, signal, onChunk, onMeta }) {
       let fullText = "";
-      const attachSuffix =
-        attachments && attachments.length > 0
-          ? ` [Anexos: ${attachments.map((a) => a.name).join(", ")}]`
-          : "";
-      const perguntaPayload = `${prompt}${attachSuffix}`.trim();
+      // Nomes de anexos não entram na pergunta: o backend não lê arquivos e isso só poluiria a busca
+      const perguntaPayload = `${prompt}`.trim();
+      const reqBody = { pergunta: perguntaPayload, data_referencia: refDate || "2026-10-28" };
+      if (Array.isArray(kycDocs)) reqBody.documentos_enviados = kycDocs;
 
       try {
         const res = await fetch("/api/v1/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pergunta: perguntaPayload, data_referencia: refDate || "2026-10-28" }),
+          body: JSON.stringify(reqBody),
           signal,
         });
 
@@ -1619,6 +1624,8 @@
       onChangeViewMode,
       refDate,
       onChangeRefDate,
+      kycDocs,
+      onChangeKycDocs,
       darkMode,
       onToggleTheme,
       sidebarOpen,
@@ -1676,6 +1683,40 @@
                     <option key={d.value} value={d.value}>{d.label}</option>
                   ))}
                 </select>
+              )}
+
+              {viewMode === "chat" && (
+                <details className="relative">
+                  <summary
+                    className="list-none cursor-pointer px-2.5 py-1 rounded-lg glina-card border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
+                    title="Simule quais documentos do cadastro você já enviou"
+                  >
+                    Meu cadastro{Array.isArray(kycDocs) ? ` (${kycDocs.length}/3)` : ""}
+                  </summary>
+                  <div className="absolute z-30 mt-2 w-72 p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-2">
+                    <div className="font-medium">Documentos que já enviei (simulação, fictício)</div>
+                    {KYC_DOC_OPTIONS.map((d) => {
+                      const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
+                      return (
+                        <label key={d.key} className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const cur = Array.isArray(kycDocs) ? kycDocs : [];
+                              onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
+                            }}
+                          />
+                          <span>{d.label}</span>
+                        </label>
+                      );
+                    })}
+                    <div className="glina-muted">Depois pergunte: "Que documento falta no meu cadastro?"</div>
+                    <button type="button" className="underline glina-muted" onClick={() => onChangeKycDocs(null)}>
+                      Não informar
+                    </button>
+                  </div>
+                </details>
               )}
             </div>
 
@@ -1791,6 +1832,7 @@
 
       const [viewMode, setViewMode] = useState("chat");
       const [refDate, setRefDate] = useState("2026-10-28");
+      const [kycDocs, setKycDocs] = useState(null); // null = usuário não informou o checklist
       const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
       const [isStreaming, setIsStreaming] = useState(false);
       const abortRef = useRef(null);
@@ -1850,7 +1892,7 @@
           await sendMessage({
             prompt,
             refDate: overrideDate || refDate,
-            attachments,
+            kycDocs,
             signal: controller.signal,
             onChunk: (chunk) => {
               dispatch({ type: "APPEND_TO_MESSAGE", convId, msgId: aiMsgId, chunk });
@@ -1950,6 +1992,8 @@
             onChangeViewMode={setViewMode}
             refDate={refDate}
             onChangeRefDate={setRefDate}
+            kycDocs={kycDocs}
+            onChangeKycDocs={setKycDocs}
             darkMode={darkMode}
             onToggleTheme={() => setDarkMode((d) => !d)}
             sidebarOpen={sidebarOpen}
