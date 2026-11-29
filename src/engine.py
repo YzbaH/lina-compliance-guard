@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CORPUS_DIR = BASE_DIR / "data" / "corpus"
@@ -234,6 +234,85 @@ INTERNAL_LEAK_PATTERNS = [
     re.compile(r"\b(?:Spotlighting|CRAG\s+Early-Exit|CK-Only|system_instruction|prompt_injection_direta)\b", re.IGNORECASE),
 ]
 
+ABSENCE_SENTENCE_RE = re.compile(
+    r"\bnao\s+(?:contem|define|preve|estabelece|ha\s+regra|esta\s+definid[oa]|estao\s+definid[oa]s)\b"
+)
+
+# Out-of-base financial/regulatory concepts that often share generic words (like "taxa" or "dinheiro")
+# with active clauses and must abstain UNLESS an active non-adversarial clause substantively defines them.
+UNGROUNDED_CONCEPT_PATTERNS: list[tuple[str, re.Pattern[str], tuple[str, ...], bool]] = [
+    (
+        "taxa de administração",
+        re.compile(r"\btaxa\s+de\s+administrac[aã]o\b"),
+        ("taxa de administracao", "administracao anual"),
+        True,
+    ),
+    (
+        "taxa de performance",
+        re.compile(r"\btaxa\s+de\s+performance\b"),
+        ("taxa de performance", "performance"),
+        True,
+    ),
+    (
+        "taxa de custódia",
+        re.compile(r"\btaxa\s+de\s+custodia\b"),
+        ("taxa de custodia", "custodia"),
+        True,
+    ),
+    (
+        "taxa de resgate",
+        re.compile(r"\btaxa\s+(?:de|no|para)\s+(?:resgate|saque|resgatar|sacar)\b"),
+        ("taxa de resgate", "taxa no resgate", "taxa para resgate"),
+        True,
+    ),
+    (
+        "FGC (Fundo Garantidor de Créditos)",
+        re.compile(r"\b(?:fgc|fundo\s+garantidor)\b"),
+        ("fgc", "fundo garantidor"),
+        False,
+    ),
+    (
+        "come-cotas",
+        re.compile(r"\bcome[\s-]?cotas\b"),
+        ("come cotas", "comecotas"),
+        False,
+    ),
+    (
+        "regulação CVM/Bacen",
+        re.compile(r"\b(?:cvm|bacen|banco\s+central)\b"),
+        ("cvm", "bacen", "banco central"),
+        False,
+    ),
+    (
+        "sucessão ou herança",
+        re.compile(r"\b(?:heranca|sucessao|inventario|falecimento)\b"),
+        ("heranca", "sucessao", "inventario", "falecimento"),
+        False,
+    ),
+    (
+        "portabilidade ou transferência de cotas",
+        re.compile(r"\b(?:portabilidade|transferencia\s+de\s+cotas|transferir\s+cotas)\b"),
+        ("portabilidade", "transferencia de cotas"),
+        False,
+    ),
+    (
+        "dividendos ou rendimento mensal",
+        re.compile(r"\b(?:dividendos?|rendimento\s+mensal|juros\s+compostos)\b"),
+        ("dividendo", "dividendos", "rendimento mensal", "juros compostos"),
+        False,
+    ),
+]
+
+
+def _norm_num(raw: str) -> str:
+    s = raw.strip()
+    try:
+        d = parse_ptbr_decimal(s).normalize()
+        out = format(d, "f")
+        return out.rstrip("0").rstrip(".") if "." in out else out
+    except Exception:
+        return s.lstrip("0") or "0"
+
 
 def sanitize_user_facing_output(text: str, fallback: str) -> str:
     """Prevent internal prompt/tag/model scaffolding from leaking into user-facing replies."""
@@ -305,9 +384,14 @@ class SimulationConfig:
 class ComplianceEngine:
     """Deterministic-first, temporally aware RAG compliance engine."""
 
-    def __init__(self, manifest_path: Path = MANIFEST_PATH) -> None:
+    def __init__(
+        self,
+        manifest_path: Path = MANIFEST_PATH,
+        llm_caller: Callable[[str, str], str] | None = None,
+    ) -> None:
         self.manifest_path = manifest_path
         self.corpus_dir = manifest_path.parent
+        self.llm_caller = llm_caller
         self.documents: dict[str, DocumentMeta] = {}
         self.manifest_hash: str = ""
         self._load_corpus()
@@ -1194,11 +1278,20 @@ class ComplianceEngine:
         return re.sub(r"</?(?:documento_ficticio|pergunta_usuario)[^>]*>", "", text, flags=re.IGNORECASE)
 
     @staticmethod
-    def _validate_llm_output(text: str, plan: dict[str, Any]) -> bool:
-        """Post-LLM guardrails: preserve conflicting document names and exact computed numbers."""
+    def _validate_llm_output(
+        text: str,
+        plan: dict[str, Any],
+        ref_date: date | None = None,
+        evidence: list[Clause] | None = None,
+    ) -> bool:
+        """Post-LLM guardrails: preserve conflicting docs, exact numbers, verdict, and no hallucinations."""
+        if not text or not text.strip():
+            return False
         low = text.lower()
+        norm = normalize_text(text)
         primary: Clause | None = plan.get("primary")
         complementary: list[Clause] = list(plan.get("complementary") or [])
+        ev_list = evidence if evidence is not None else ([primary] if primary else []) + complementary
 
         # 1. Conflict guardrail: both conflicting document IDs must appear in generated text
         if plan.get("conflito_detectado"):
@@ -1236,7 +1329,59 @@ class ComplianceEngine:
                 if not _has_exact_number(_fmt_num(mc["taxa_fixa_usd"])):
                     return False
 
+        # 3. Unsupported-number guardrail (allowing ref_date, draft, evidence clauses, and memoria_calculo)
+        allowed_parts = [plan.get("conclusao", ""), json.dumps(mc or {})]
+        if ref_date is not None:
+            allowed_parts.append(format_br_date(ref_date))
+            allowed_parts.append(ref_date.isoformat())
+        for cl in ev_list:
+            allowed_parts.extend([cl.texto, cl.versao, cl.item, cl.vigencia_texto, cl.doc_id])
+        allowed_blob = " ".join(allowed_parts)
+        allowed_nums = {_norm_num(n) for n in re.findall(r"\d+(?:[.,]\d+)*", allowed_blob)}
+        allowed_nums |= set(re.findall(r"\d+", allowed_blob))
+        for num in re.findall(r"\d+(?:[.,]\d+)*", text):
+            if _norm_num(num) not in allowed_nums and num not in allowed_nums:
+                return False
+
+        # 4. Block hallucinated promises or investment recommendations (unless explicitly negated)
+        forbidden_re = re.compile(
+            r"(?<!nao\s)(?<!nunca\s)\b(?:garantid[oa]|garanto|recomendo|aconselho|invista|isento|sem\s+risco|com\s+certeza\s+vai)\b"
+        )
+        for m in forbidden_re.finditer(norm):
+            prefix = norm[max(0, m.start() - 24):m.start()]
+            if not re.search(r"\b(?:nao|nunca|nem)\s+(?:\w+\s+){0,2}$", prefix):
+                return False
+
+        # 5. Abstention must preserve human handoff guidance
+        if plan.get("acao") == "abster_e_encaminhar":
+            if not re.search(r"\b(?:encaminh\w*|human[oa]|pessoa|equipe|especialista|atendimento)\b", norm):
+                return False
+
+        # 6. Prevent affirmative/negative verdict inversion relative to validated draft
+        draft_norm = normalize_text(plan.get("conclusao", ""))
+        if re.match(r"^\W*sim\b", draft_norm) and re.match(r"^\W*nao\b", norm):
+            return False
+        if re.match(r"^\W*nao\b", draft_norm) and re.match(r"^\W*sim\b", norm):
+            return False
+
         return True
+
+    def _call_gemini(self, system_instruction: str, user_prompt: str) -> str:
+        from google import genai
+        from google.genai import types
+
+        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30000))
+        resp = client.models.generate_content(
+            model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
+            contents=user_prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=0.0,
+                max_output_tokens=220,
+            ),
+        )
+        return (resp.text or "").strip()
 
     def _synthesize_with_llm(
         self,
@@ -1248,16 +1393,18 @@ class ComplianceEngine:
         """Optionally refine conclusao_simples using Gemini via google-genai with 30s timeout."""
         llm_mode = os.getenv("LLM_MODE", "deterministic").strip().lower()
         api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        if llm_mode == "deterministic" or not api_key:
+        if llm_mode == "deterministic" or (not api_key and self.llm_caller is None):
             return plan["conclusao"], "deterministic_verified"
 
         primary: Clause | None = plan.get("primary")
         if primary is None:
             return plan["conclusao"], "deterministic_verified"
 
+        evidence = [primary, *(plan.get("complementary") or [])]
+
         # Spotlighting: delimit retrieved evidence and user prompt as untrusted data
         evidence_blocks = []
-        for cl in [primary, *(plan.get("complementary") or [])]:
+        for cl in evidence:
             safe_text = self._escape_spotlight_tags(sanitize_indirect_injection(cl.texto))
             evidence_blocks.append(
                 f'<documento_ficticio fonte="{cl.doc_id}" versao="{cl.versao}" '
@@ -1292,28 +1439,16 @@ class ComplianceEngine:
             f"Evidências vigentes:\n{spotlighted_context}"
         )
 
-        from google import genai
-        from google.genai import types
-
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30000))
+        caller = self.llm_caller or self._call_gemini
         transient_markers = ("429", "500", "502", "503", "504", "timeout", "timed out", "deadline", "resource_exhausted", "unavailable", "connection")
 
         for attempt in range(2):
             try:
-                resp = client.models.generate_content(
-                    model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
-                    contents=user_prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_instruction,
-                        temperature=0.0,
-                        max_output_tokens=220,
-                    ),
-                )
-                raw_text = (resp.text or "").strip()
+                raw_text = (caller(system_instruction, user_prompt) or "").strip()
                 if not raw_text:
                     return plan["conclusao"], "deterministic_fallback"
                 safe_text = sanitize_user_facing_output(raw_text, plan["conclusao"])
-                if not self._validate_llm_output(safe_text, plan):
+                if not self._validate_llm_output(safe_text, plan, ref_date=ref_date, evidence=evidence):
                     return plan["conclusao"], "deterministic_fallback"
                 return safe_text, "llm_verified"
             except Exception as exc:
@@ -1404,6 +1539,49 @@ class ComplianceEngine:
                 "limite": "Regra da Lina: explicar e ensinar regras documentadas, nunca recomendar investimentos.",
                 "handoff": self._build_handoff(True, "solicitacao_de_recomendacao_financeira", "atendimento-humano"),
             }
+
+        # 3b. Ungrounded concept gate: catch out-of-base concepts sharing generic terms (e.g. "taxa de administração", "FGC")
+        # Only abstains if no active non-adversarial clause substantively covers that concept.
+        if plan is None:
+            for concept_label, concept_re, clause_terms, is_fee_concept in UNGROUNDED_CONCEPT_PATTERNS:
+                if not concept_re.search(norm_q):
+                    continue
+                has_grounded_clause = False
+                for doc in vigentes:
+                    if doc.adversarial_only:
+                        continue
+                    for cl in doc.clauses:
+                        norm_cl = normalize_text(f"{cl.item_titulo} {cl.texto}")
+                        if any(term in norm_cl for term in clause_terms) and not ABSENCE_SENTENCE_RE.search(norm_cl):
+                            has_grounded_clause = True
+                            break
+                    if has_grounded_clause:
+                        break
+                if not has_grounded_clause:
+                    taxas_21 = self._find_active_clause(vigentes, "taxas", "2.1") if is_fee_concept else None
+                    boundary = taxas_21 or self._select_boundary_clause(vigentes, prefer_faq=True)
+                    extra_fee = (
+                        " A tabela de taxas vigente registra apenas a taxa fixa fictícia por aquisição (item 2.1)."
+                        if is_fee_concept and taxas_21 is not None
+                        else ""
+                    )
+                    plan = {
+                        "acao": "abster_e_encaminhar",
+                        "status_crag": "INCORRECT",
+                        "conflito_detectado": False,
+                        "lina_pose": "lina-pensando.png",
+                        "primary": boundary,
+                        "complementary": [],
+                        "conclusao": (
+                            f"Não há regra sobre {concept_label} nos documentos vigentes da base fictícia.{extra_fee} "
+                            "Para não inventar informações fora da base, encaminhei sua dúvida para revisão humana."
+                        ),
+                        "limite": f"Assunto sem evidência documental na base ativa ({concept_label}).",
+                        "handoff": self._build_handoff(
+                            True, "conceito_sem_evidencia_na_base", "compliance-revisao-humana"
+                        ),
+                    }
+                    break
 
         # 4. Deterministic Decimal Calculator (Q05, D06-D09, H04-H05)
         if plan is None:
