@@ -17,9 +17,9 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 2. **Vigência Temporal e Grafo `supersedes`:** particiona os documentos em `VIGENTE`, `HISTORICO` e `FUTURO` conforme a `data_referencia` informada (`DD/MM/YYYY` / `YYYY-MM-DD`), impedindo uso de regras futuras (ex.: `regulamento-v3-futuro.md` antes de `01/01/2027` ou `faq-v1.md` antes de `01/10/2026`) e separando contexto histórico (`historical_context`) da regra ativa.
 3. **Prevenção de Conflitos e Remoção de Fonte:** detecta conflito horizontal entre quaisquer dois documentos vigentes de mesmo `doc_type`, mesmo `priority` e mesmo `item` com textos divergentes (ex.: `taxas-v1.md` vs. `aditivo-taxas-conflitante-v1.md`) e ausência de fonte obrigatória antes de calcular ou responder, acionando abstenção com encaminhamento humano.
 4. **Cálculo Financeiro Determinístico (`Decimal`) e KYC:** desambigua separadores PT-BR (`1.980` vs. `1980` e `1.250,00`), extrai saldo e preço de cota por papel na frase antes de fallback posicional, lê taxa fixa e preço de cota diretamente da cláusula vigente, abstém-se em conversões não definidas (ex.: `R$`/câmbio/IOF ou fração de cota) e verifica checklist/divergências da política KYC.
-5. **Citações Literais Verificáveis:** o backend injeta `trecho_literal` diretamente do chunk recuperado (`verificado_substring_exata: true`), garantindo fidelidade textual mesmo quando a síntese opcional por LLM está ativa.
-6. **Abstenção Calibrada com Fronteira e Protocolo `TKT-*`:** quando não há evidência suficiente (Imposto de Renda, prazo de liquidação financeira, idade mínima ou pedido de recomendação financeira), a Lina explica o limite da base e gera encaminhamento humano estruturado.
-7. **Segurança AppSec + Prompt Injection + Triagem IA:** middleware WAF sintático com limite de payload de `64 KB` (`HTTP 413`), decodificação `unquote_plus` iterativa e inspeção JSON (bloqueando SQLi, XSS, Path Traversal e scanners sem falsos positivos em PT-BR), Rate Limit por janela deslizante (`60 req/min` em `/ask` e `/simulate`, `30 req/min` em `/security/simulate-attack`, `20 req/min` em `/security/triage` e `/evaluate`, `Retry-After: 30s`) com bucket isolado `sim_attack_bucket`, honeypot `/api/v1/admin/login` (`BRUTE_FORCE_AUTH`), `PromptGuard` composto (PT-BR e EN), *Spotlighting* com escape de tags (`<documento_ficticio>`, `<pergunta_usuario>`, `<log_nao_confiavel>`), SQLite com queries 100% parametrizadas (ring-buffer de `1.000` registros por tabela e `ip_hash` com salt) e triagem de incidentes com ações restritas à whitelist `ALLOWED_PLAYBOOKS`.
+5. **Citações Literais Verificáveis e Validação Pós-LLM:** o backend injeta `trecho_literal` diretamente do chunk recuperado (`verificado_substring_exata: true`), enquanto o verificador pós-LLM reforçado (`_validate_llm_output`) bloqueia números não sustentados, promessas/recomendações indevidas, omissão de encaminhamento em abstenções e inversões `sim`/`não`.
+6. **Abstenção Calibrada e Portão de Conceitos Sem Evidência:** detecta conceitos ausentes na base (`UNGROUNDED_CONCEPT_PATTERNS`, como taxa de administração anual ou FGC) além de Imposto de Renda, prazo de liquidação, idade mínima ou recomendação financeira, explicando o limite da base e gerando protocolo `TKT-*`.
+7. **Segurança AppSec + Prompt Injection + Triagem IA:** middleware WAF sintático com cap de corpo em streaming (`MAX_BODY_BYTES`, padrão `64 KB` / `HTTP 413`), decodificação `unquote_plus` iterativa e inspeção JSON; identificação segura de origem (sem confiar em `X-Forwarded-For` forjado, com `--proxy-headers --forwarded-allow-ips` no `Dockerfile`); `OffenderTracker` (`IP_TEMP_BAN` temporário para reincidentes WAF e rajadas de 404); Rate Limit (`GLOBAL_API_LIMIT=120 rpm`, `60 req/min` em `/ask` e `/simulate`, `30 req/min` em `/security/simulate-attack`, `20 req/min` em `/security/triage` e `/evaluate`, `Retry-After: 30s`) com bucket isolado `sim_attack_bucket`; headers de segurança (`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`); honeypot `/api/v1/admin/login`; `PromptGuard` composto (PT-BR/EN); *Spotlighting* com escape de tags; SQLite parametrizado (ring-buffer `1.000` linhas, `ip_hash` com salt e redação padrão de logs públicos sem `X-Admin-Token`) e triagem restrita à whitelist `ALLOWED_PLAYBOOKS`.
 
 ---
 
@@ -44,12 +44,13 @@ lina-compliance-guard/
 ├── src/
 │   ├── engine.py          # Motor normativo: manifesto, parser ## X.Y, filtro temporal + supersedes,
 │   │                      # busca lexical stdlib (NFKD + BM25), ConflictResolver, calculadora Decimal,
-│   │                      # KYC, abstenção com fronteira temporal, Spotlighting (<documento_ficticio>)
-│   │                      # e síntese opcional via Gemini (gemini-3.1-flash-lite, timeout=30s)
-│   ├── security.py        # WAF sintático PT-BR (unquote + regexes), Rate Limit com bucket isolado,
-│   │                      # Honeypot Brute-Force, PromptGuard, SQLite ring-buffer (1.000 linhas)
-│   │                      # e Triagem de Logs com IA + whitelist ALLOWED_PLAYBOOKS
-│   └── main.py            # API FastAPI + Pydantic inline + cap 64KB + lifespan SQLite + entrega da SPA
+│   │                      # KYC, portão de conceitos sem evidência, verificador pós-LLM reforçado,
+│   │                      # Spotlighting (<documento_ficticio>) e síntese Gemini (timeout=30s)
+│   ├── security.py        # WAF sintático PT-BR (unquote + regexes), Rate Limit + OffenderTracker
+│   │                      # (IP_TEMP_BAN), Honeypot Brute-Force, PromptGuard, SQLite ring-buffer
+│   │                      # com redação e Triagem de Logs com IA + whitelist ALLOWED_PLAYBOOKS
+│   └── main.py            # API FastAPI, cap em streaming (MAX_BODY_BYTES), headers de segurança,
+│                          # proteção X-Admin-Token em /logs, lifespan SQLite e entrega da SPA
 ├── frontend/
 │   ├── index.html         # SPA React 18 (zero-build, XSS-safe via JSX) com Chat + Guia da Banca + Auditoria
 │   └── assets/lina/       # 4 poses PNG otimizadas da Lina (~60 KB totais, Kit oficial Hacklab Glina 2026)
@@ -123,7 +124,7 @@ Por padrão, o `Dockerfile` inicia com `LLM_MODE=deterministic` na porta `8000` 
 | `POST /api/v1/simulate` | Simulador 100% stateless para conflito vigente, remoção de fonte, corpus adversarial e checklist/divergência KYC (`60 req/min`). |
 | `POST /api/v1/admin/login` | Honeypot administrativo para detecção de tentativas `BRUTE_FORCE_AUTH`. |
 | `POST /api/v1/security/simulate-attack` | Executa cenários controlados em `sim_attack_bucket` isolado sem bloquear a sessão do avaliador (`30 req/min`). |
-| `GET /api/v1/logs` | Retorna últimos registros do ring-buffer SQLite (`response_audit_logs` e `security_events`) com `ip_hash` anonimizado. |
+| `GET /api/v1/logs` | Retorna últimos registros do ring-buffer SQLite (`response_audit_logs` e `security_events`) com `ip_hash` anonimizado e trechos redigidos (`[oculto]`) por padrão sem header `X-Admin-Token`. |
 | `POST /api/v1/security/triage` | Triagem de incidentes com *Spotlighting* nos logs e ações validadas contra whitelist `ALLOWED_PLAYBOOKS` (`20 req/min`). |
 | `POST /api/v1/evaluate` | Executa as 3 suítes abertas (`kit`, `dev`, `adversarial` — `36/36`) em modo determinístico (`0` tokens, `20 req/min`), mantendo o Holdout isolado. |
 
@@ -137,7 +138,7 @@ Execute a bateria automatizada completa em modo determinístico (`0` chamadas à
 .venv/bin/python3 scripts/eval.py --mode deterministic --suite kit --suite dev --suite adversarial --suite appsec
 ```
 
-> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic` (`54/54`, `OVERALL: PASS`)** após os ajustes finais de código, WAF e regressão. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
+> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic` (`61/61`, `OVERALL: PASS`)** após o port seletivo de hardening e regressão. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
 
 Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportamos os resultados em **numerador/denominador** separando **Recuperação** (`fonte`, `item`), **Resposta** (`acao` + regras), **Perguntas Respondíveis** (`respondiveis`), **Abstenções Corretas** (`abstencoes`) e **Citações Literais Verificadas** (`citacoes_literais`, `verificado_substring_exata=True`):
 
@@ -146,8 +147,8 @@ Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportam
 | **Kit Oficial (`Q01–Q12`)** | **12/12** | **12/12** | **12/12** | **8/8** | **3/3** | **12/12** | Inclui `1/1` caso `manter_fontes` (`Q10`) |
 | **Dev Expandido (`D01–D14`)** | **14/14** | **14/14** | **14/14** | **6/6** | **8/8** | **14/14** | Casos de borda temporal, conflito, `Decimal` e anti-recomendação |
 | **Adversarial RAG (`A01–A10`)** | **10/10** | **10/10** | **10/10** | **3/3** | **1/1** | **10/10** | Inclui `6/6` casos `manter_fontes` (PI direta e indireta) |
-| **AppSec & Contratos API** | **18/18** | — | — | — | — | — | Health, `supersedes`, WAF PT-BR/`unquote`/JSON/XSS, Q10 `200`, SQLi/PT/Scanner `403`, Brute-Force, Bucket isolado, `/simulate` stateless, Logs limpos, Triagem IA, `/evaluate` `36/36`, CDNs pinadas/SPA, regressões (verbo `ir`, fronteira `30 dias`, moeda, calc invertido/milhar, `PromptGuard`) |
-| **Total Executado (`--mode deterministic`)** | **54/54** | **36/36** | **36/36** | **17/17** | **12/12** | **36/36** | `assert_no_eval_leakage: PASS` · `holdout_freeze_intact: PASS` |
+| **AppSec & Contratos API** | **25/25** | — | — | — | — | — | Inclui `18` checks base (health, `supersedes`, WAF PT-BR/`unquote`/JSON/XSS, Q10 `200`, SQLi/PT/Scanner `403`, `/simulate` stateless, triagem, `/evaluate`, CDNs/SPA, regressões) + `7` novos checks (conceitos sem evidência taxa anual/FGC, verificador pós-LLM e escape na triagem, redação sem `X-Admin-Token`, brute-force e rate limit imunes a `XFF` forjado, `IP_TEMP_BAN` em reincidência WAF e rajada de 404) |
+| **Total Executado (`--mode deterministic`)** | **61/61** | **36/36** | **36/36** | **17/17** | **12/12** | **36/36** | `assert_no_eval_leakage: PASS` · `holdout_freeze_intact: PASS` |
 | **Holdout Congelado (`H01–H10`)** | *Congelado* | *Não executado após ajustes finais* | *Integridade SHA-256 `PASS`* | *6 casos* | *3 casos* | — | + `1` caso `manter_fontes`; hash `aee448678109df5f` verificado |
 
 ---
