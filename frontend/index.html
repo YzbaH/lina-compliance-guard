@@ -160,98 +160,7 @@
     const now = Date.now();
     const DAY = 86400000;
 
-    const INITIAL_CONVERSATIONS = [
-      {
-        id: "conv-1",
-        title: "Regras de resgate e vigência",
-        updatedAt: now - 1000 * 60 * 18, // Hoje
-        messages: [
-          {
-            id: "m-1",
-            role: "user",
-            content: "Qual o prazo mínimo para solicitar resgate hoje?",
-            createdAt: now - 1000 * 60 * 19,
-          },
-          {
-            id: "m-2",
-            role: "assistant",
-            content:
-              "Pela regra vigente, pedidos de resgate podem ser solicitados **a partir de 30 dias corridos** após a aquisição.\n\n- A versão anterior previa 60 dias corridos.\n- Esse prazo vale para a *solicitação* do pedido, não para a liquidação financeira.",
-            createdAt: now - 1000 * 60 * 18,
-            feedback: null,
-            sources: [
-              {
-                fonte: "regulamento-v2.md",
-                versao: "2.0",
-                item: "7.2",
-                vigencia: "a partir de 01/10/2026",
-                trecho_literal: "O pedido de resgate pode ser apresentado a partir de 30 dias corridos após a aquisição. Esse é o prazo para solicitar, não uma promessa de liquidação imediata. O prazo de liquidação não está definido nesta base.",
-              },
-            ],
-          },
-        ],
-      },
-      {
-        id: "conv-2",
-        title: "Política KYC e documentos",
-        updatedAt: now - DAY - 1000 * 60 * 40, // Ontem
-        messages: [
-          {
-            id: "m-3",
-            role: "user",
-            content: "Quais documentos fictícios entram no KYC?",
-            createdAt: now - DAY - 1000 * 60 * 41,
-          },
-          {
-            id: "m-4",
-            role: "assistant",
-            content:
-              "Os documentos exigidos nos testes de KYC são:\n\n1. Ficha cadastral fictícia\n2. Comprovante de endereço simulado\n3. Declaração de origem dos recursos\n\n> Enviar os arquivos não equivale à validação imediata da identidade.",
-            createdAt: now - DAY - 1000 * 60 * 40,
-            feedback: "like",
-            sources: [
-              {
-                fonte: "kyc-v1.md",
-                versao: "1.0",
-                item: "3.1",
-                vigencia: "a partir de 01/01/2026",
-                trecho_literal: "O conjunto de teste contém ficha cadastral, comprovante de endereço simulado e declaração de origem dos recursos. Todos devem ser inventados e identificados como FICTÍCIO.",
-              },
-            ],
-          },
-        ],
-      },
-      {
-        id: "conv-3",
-        title: "Imposto de renda e abstenção",
-        updatedAt: now - 4 * DAY, // Últimos 7 dias
-        messages: [
-          {
-            id: "m-5",
-            role: "user",
-            content: "Como declaro isso no imposto de renda?",
-            createdAt: now - 4 * DAY - 5000,
-          },
-          {
-            id: "m-6",
-            role: "assistant",
-            content:
-              "A base documental fictícia **não contém regras tributárias** de Imposto de Renda.\n\nPara não inventar procedimentos, esta dúvida deve ser encaminhada a um especialista humano.",
-            createdAt: now - 4 * DAY,
-            feedback: null,
-            sources: [
-              {
-                fonte: "faq-v1.md",
-                versao: "1.0",
-                item: "4.3",
-                vigencia: "a partir de 01/10/2026",
-                trecho_literal: "Não. Se a regra não estiver nos documentos, a resposta deve explicar a ausência de evidência e encaminhar para um humano. Esta base não contém regras de declaração de imposto de renda.",
-              },
-            ],
-          },
-        ],
-      },
-    ];
+    const INITIAL_CONVERSATIONS = [];
 
     // =========================================================================
     // 2. API CLIENT (/api/v1/ask)
@@ -1427,6 +1336,7 @@
       const [triageResult, setTriageResult] = useState(null);
       const [simResult, setSimResult] = useState(null);
       const [logsData, setLogsData] = useState({ security_events: [], response_audit_logs: [] });
+      const [techError, setTechError] = useState(null);
 
       const copyPrompt = async (key, text) => {
         try {
@@ -1436,41 +1346,37 @@
         } catch (err) {}
       };
 
-      const loadTechData = async () => {
+      const fetchTechJson = async (url, options, onSuccess) => {
+        setTechError(null);
         try {
-          const r = await fetch("/api/v1/logs?limit=8");
-          if (r.ok) setLogsData(await r.json());
-        } catch (err) {}
+          const r = await fetch(url, options);
+          if (r.ok) {
+            onSuccess(await r.json());
+          } else {
+            const errData = await r.json().catch(() => ({}));
+            setTechError(`Erro HTTP ${r.status}: ${errData.detail || "Falha ao consultar o backend."}`);
+          }
+        } catch (err) {
+          setTechError("Servidor offline ou inacessível. Inicie o backend FastAPI e tente novamente.");
+        }
       };
 
-      const runEvaluate = async () => {
-        try {
-          const r = await fetch("/api/v1/evaluate", { method: "POST" });
-          if (r.ok) setEvalResult(await r.json());
-        } catch (err) {}
-      };
-
-      const runTriage = async () => {
-        try {
-          const r = await fetch("/api/v1/security/triage", { method: "POST" });
-          if (r.ok) setTriageResult(await r.json());
-        } catch (err) {}
-      };
-
-      const runSimulateScenario = async (label, payload) => {
-        try {
-          const r = await fetch("/api/v1/simulate", {
+      const loadTechData = () => fetchTechJson("/api/v1/logs?limit=8", undefined, setLogsData);
+      const runEvaluate = () => fetchTechJson("/api/v1/evaluate", { method: "POST" }, setEvalResult);
+      const runTriage = () => fetchTechJson("/api/v1/security/triage", { method: "POST" }, setTriageResult);
+      const runSimulateScenario = (label, payload) =>
+        fetchTechJson(
+          "/api/v1/simulate",
+          {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
-          });
-          if (r.ok) {
-            const data = await r.json();
+          },
+          (data) => {
             setSimResult({ label, data });
             loadTechData();
           }
-        } catch (err) {}
-      };
+        );
 
       return (
         <div className="flex-1 overflow-y-auto">
@@ -1538,6 +1444,11 @@
 
               {showTechTools && (
                 <div className="mt-3 space-y-3">
+                  {techError && (
+                    <div className="p-2.5 rounded-xl border border-red-400/50 bg-red-500/10 text-xs text-red-600 dark:text-red-300">
+                      {techError}
+                    </div>
+                  )}
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={runEvaluate} className="px-3 py-1.5 rounded-xl glina-btn text-xs font-medium">
                       Rodar Benchmark (36 casos)
@@ -1835,7 +1746,7 @@
     function App() {
       const [state, dispatch] = useReducer(chatReducer, {
         conversations: INITIAL_CONVERSATIONS,
-        activeId: INITIAL_CONVERSATIONS[0].id,
+        activeId: INITIAL_CONVERSATIONS[0]?.id || null,
       });
 
       const [viewMode, setViewMode] = useState("chat");
