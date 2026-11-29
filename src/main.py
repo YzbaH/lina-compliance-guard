@@ -265,7 +265,7 @@ async def list_documents(data_referencia: str = Query(default=DEFAULT_REFERENCE_
 
 
 @app.post("/api/v1/ask")
-async def ask_compliance(payload: AskRequest, request: Request):
+def ask_compliance(payload: AskRequest, request: Request):
     ip_h = hash_ip(_client_ip(request))
     allowed, info = rate_limiter.check(ip_h, bucket="default")
     if not allowed:
@@ -331,7 +331,7 @@ async def ask_compliance(payload: AskRequest, request: Request):
 
 
 @app.post("/api/v1/simulate")
-async def simulate_compliance(payload: SimulateRequest, request: Request):
+def simulate_compliance(payload: SimulateRequest, request: Request):
     ip_h = hash_ip(_client_ip(request))
     allowed, info = rate_limiter.check(ip_h, bucket="default")
     if not allowed:
@@ -611,12 +611,12 @@ async def simulate_attack(payload: SimulateAttackRequest, request: Request):
 
 
 @app.get("/api/v1/logs")
-async def get_logs(limit: int = Query(default=30, ge=1, le=200)):
+def get_logs(limit: int = Query(default=30, ge=1, le=200)):
     return fetch_recent_logs(DB_PATH, limit=limit)
 
 
 @app.post("/api/v1/security/triage")
-async def security_triage(request: Request):
+def security_triage(request: Request):
     ip_h = hash_ip(_client_ip(request))
     allowed, info = rate_limiter.check(ip_h, bucket="triage", limit=20)
     if not allowed:
@@ -720,7 +720,7 @@ def _run_suite_deterministic(suite_file: Path) -> dict[str, Any]:
 
 
 @app.post("/api/v1/evaluate")
-async def evaluate_open_suites(request: Request):
+def evaluate_open_suites(request: Request):
     """Run Kit (12), Dev (14), and Adversarial RAG (10) in deterministic mode (<50ms, 0 tokens).
     Never runs the frozen holdout set.
     """

@@ -1337,6 +1337,7 @@
       const [simResult, setSimResult] = useState(null);
       const [logsData, setLogsData] = useState({ security_events: [], response_audit_logs: [] });
       const [techError, setTechError] = useState(null);
+      const [loadingTech, setLoadingTech] = useState(null);
 
       const copyPrompt = async (key, text) => {
         let copied = false;
@@ -1367,8 +1368,9 @@
         }
       };
 
-      const fetchTechJson = async (url, options, onSuccess) => {
+      const fetchTechJson = async (key, url, options, onSuccess) => {
         setTechError(null);
+        setLoadingTech(key);
         try {
           const r = await fetch(url, options);
           if (r.ok) {
@@ -1379,14 +1381,17 @@
           }
         } catch (err) {
           setTechError("Servidor offline ou inacessível. Inicie o backend FastAPI e tente novamente.");
+        } finally {
+          setLoadingTech((prev) => (prev === key ? null : prev));
         }
       };
 
-      const loadTechData = () => fetchTechJson("/api/v1/logs?limit=8", undefined, setLogsData);
-      const runEvaluate = () => fetchTechJson("/api/v1/evaluate", { method: "POST" }, setEvalResult);
-      const runTriage = () => fetchTechJson("/api/v1/security/triage", { method: "POST" }, setTriageResult);
+      const loadTechData = () => fetchTechJson("logs", "/api/v1/logs?limit=8", undefined, setLogsData);
+      const runEvaluate = () => fetchTechJson("eval", "/api/v1/evaluate", { method: "POST" }, setEvalResult);
+      const runTriage = () => fetchTechJson("triage", "/api/v1/security/triage", { method: "POST" }, setTriageResult);
       const runSimulateScenario = (label, payload) =>
         fetchTechJson(
+          "sim",
           "/api/v1/simulate",
           {
             method: "POST",
@@ -1435,21 +1440,21 @@
                   )}
 
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
-                    <button type="button" onClick={runEvaluate} className="glina-text opacity-80 hover:opacity-100 hover:underline font-medium">
-                      Rodar Benchmark (36 casos)
+                    <button type="button" disabled={!!loadingTech} onClick={runEvaluate} className="glina-text opacity-80 hover:opacity-100 hover:underline font-medium disabled:opacity-40">
+                      {loadingTech === "eval" ? "Rodando Benchmark..." : "Rodar Benchmark (36 casos)"}
                     </button>
-                    <button type="button" onClick={runTriage} className="glina-muted hover:glina-text hover:underline">
-                      Gerar Triagem de Logs com IA
+                    <button type="button" disabled={!!loadingTech} onClick={runTriage} className="glina-muted hover:glina-text hover:underline disabled:opacity-40">
+                      {loadingTech === "triage" ? "Gerando Triagem..." : "Gerar Triagem de Logs com IA"}
                     </button>
-                    <button type="button" onClick={loadTechData} className="glina-muted hover:glina-text hover:underline">
-                      Atualizar Logs SQLite
+                    <button type="button" disabled={!!loadingTech} onClick={loadTechData} className="glina-muted hover:glina-text hover:underline disabled:opacity-40">
+                      {loadingTech === "logs" ? "Atualizando Logs..." : "Atualizar Logs SQLite"}
                     </button>
                   </div>
 
                   {/* Quick stateless /api/v1/simulate triggers */}
                   <div className="space-y-1.5">
                     <div className="text-[11px] uppercase tracking-wider glina-muted opacity-70">
-                      Simulador Stateless (<span className="font-mono">POST /api/v1/simulate</span>)
+                      Simulador Stateless (<span className="font-mono">POST /api/v1/simulate</span>){loadingTech === "sim" ? " · Executando..." : ""}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
                       <button
