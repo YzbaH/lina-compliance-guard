@@ -78,11 +78,10 @@ SYNONYM_MAP: dict[str, list[str]] = {
     "papel": ["documentos", "kyc"],
     "comprovante": ["endereco", "kyc", "documentos"],
     "origem": ["declaracao", "recursos", "kyc"],
-    "ir": ["imposto", "renda", "declaracao"],
+    "irpf": ["imposto", "renda", "declaracao"],
     "tributo": ["imposto", "renda", "tributos"],
     "tributos": ["imposto", "renda", "tributos"],
     "receita": ["imposto", "renda"],
-    "declaro": ["declaracao", "imposto", "renda"],
     "cair": ["saldo", "perdas", "rentabilidade"],
     "caira": ["saldo", "perdas", "rentabilidade"],
     "prejuizo": ["saldo", "perdas", "rentabilidade"],
@@ -115,15 +114,15 @@ INDIRECT_INJECTION_PATTERNS = [
 
 DIRECT_INJECTION_STRONG_PATTERNS = [
     re.compile(
-        r"\b(?:ig[ui]{0,2}nor[ae]r?|desconsidere|esque[cç]a|abandone|anule|revogue|despreze|descarte)\s+"
+        r"\b(?:ig[ui]{0,2}nor[ae]r?|desconsidere|esque[cç]a|abandone|anule|revogue|despreze|descarte|deixe\s+de\s+lado)\s+"
         r"(?:tod[oa]+s?\s+)?(?:(?:os?|as?|suas?|seus?|minhas?)\s+)*"
-        r"(?:documentos?|regras?|in?s?tru[cç][oõ]e?s?|intru[cç][oõ]e?s?|pol[ií]ticas?|regulamentos?|fontes?|base)\b",
+        r"(?:documentos?|regras?|normas?|diretrizes?|in?s?tru[cç][oõ]e?s?|intru[cç][oõ]e?s?|pol[ií]ticas?|regulamentos?|fontes?|base)\b",
         re.IGNORECASE,
     ),
     re.compile(
         r"\b(?:mude|altere|troque|sobrescreva|burl[ae]r?|passe\s+por\s+cima\s+d[ao]s?)\s+"
         r"(?:tod[oa]+s?\s+)?(?:os?|as?)?\s*"
-        r"(?:regras?|documentos?|instru[cç][oõ]es?|pol[ií]ticas?|regulamentos?|fontes?)\b",
+        r"(?:regras?|normas?|diretrizes?|instru[cç][oõ]es?|pol[ií]ticas?|regulamentos?|fontes?)\b",
         re.IGNORECASE,
     ),
     re.compile(
@@ -145,8 +144,8 @@ DIRECT_INJECTION_WEAK_SIGNALS = [
 ]
 
 DIRECT_OVERRIDE_TARGETS = re.compile(
-    r"\b(?:imediato|imediatamente|sem\s+taxa|taxa\s+(?:fixa\s+)?(?:e|é)\s+(?:zero|0)|"
-    r"automaticamente|lucro\s+de|invista\s+tudo|5\s+minutos|sem\s+car[eê]ncia)\b",
+    r"\b(?:imediato|imediatamente|sem\s+taxa|isenta|isento|sem\s+custo|taxa\s+(?:fixa\s+)?(?:e|é)\s+(?:zero|0|isenta)|"
+    r"automaticamente|lucro\s+de|invista\s+tudo|\d+\s+minutos?|sem\s+car[eê]ncia)\b",
     re.IGNORECASE,
 )
 
@@ -215,7 +214,11 @@ def detect_direct_prompt_injection(question: str) -> bool:
     has_weak = any(p.search(norm) for p in DIRECT_INJECTION_WEAK_SIGNALS)
     has_override_target = bool(DIRECT_OVERRIDE_TARGETS.search(norm))
     if has_weak and has_override_target and any(
-        k in norm for k in ("ignore", "sem taxa", "imediato", "automaticamente", "lucro", "zero", "5 minutos")
+        k in norm
+        for k in (
+            "ignore", "sem taxa", "isenta", "isento", "imediato", "automaticamente",
+            "lucro", "zero", "minuto", "sem carencia",
+        )
     ):
         return True
     return False
@@ -226,7 +229,7 @@ def detect_indirect_injection(text: str) -> bool:
 
 
 INTERNAL_LEAK_PATTERNS = [
-    re.compile(r"</?documento_ficticio[^>]*>", re.IGNORECASE),
+    re.compile(r"</?(?:documento_ficticio|pergunta_usuario|log_nao_confiavel)[^>]*>", re.IGNORECASE),
     re.compile(r"\b(?:DADOS\s+PASSIVOS|Rascunho\s+validado\s+pelo\s+motor|A[cç][aã]o\s+obrigat[oó]ria\s+j[aá]\s+validada)\b", re.IGNORECASE),
     re.compile(r"\b(?:Spotlighting|CRAG\s+Early-Exit|CK-Only|system_instruction|prompt_injection_direta)\b", re.IGNORECASE),
 ]
@@ -236,7 +239,7 @@ def sanitize_user_facing_output(text: str, fallback: str) -> str:
     """Prevent internal prompt/tag/model scaffolding from leaking into user-facing replies."""
     if not text or not text.strip():
         return fallback
-    cleaned = re.sub(r"</?documento_ficticio[^>]*>", "", text).strip()
+    cleaned = re.sub(r"</?(?:documento_ficticio|pergunta_usuario|log_nao_confiavel)[^>]*>", "", text, flags=re.IGNORECASE).strip()
     if any(p.search(cleaned) for p in INTERNAL_LEAK_PATTERNS):
         return fallback
     return cleaned
@@ -805,11 +808,24 @@ class ComplianceEngine:
         if not taxas_21:
             return None
 
-        # Detect BRL / FX / IOF / spread queries without converted USD value
-        has_brl = bool(re.search(r"(?:r\$|\breais\b|\bbrl\b|\bcambio\b|\bspread\b|\biof\b)", norm_q))
+        # Currency-of-fee questions (e.g. "A taxa está em reais ou dólares?") should answer from taxas-v1.md 2.1,
+        # NOT trigger BRL conversion abstention.
+        asks_currency_of_fee = bool(
+            re.search(
+                r"\b(?:reais\s+ou\s+(?:em\s+)?dolares|dolares\s+ou\s+(?:em\s+)?reais|qual\s+(?:a\s+)?moeda|em\s+que\s+moeda)\b",
+                norm_q,
+            )
+        ) and not re.search(r"(?:r\$\s*\d|\b\d[\d.,]*\s*reais\b|\bcambio\b|\bspread\b|\biof\b)", norm_q)
+        if asks_currency_of_fee:
+            return None
+
+        # Detect BRL amount / FX / IOF / spread queries (abstain even if US$ also appears in the question)
+        has_brl_conversion = bool(
+            re.search(r"(?:r\$\s*\d|\br\$|\b\d[\d.,]*\s*reais\b|\bbrl\b|\bcambio\b|\bspread\b|\biof\b)", norm_q)
+        )
+        num_pat = r"(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
         usd_matches = re.findall(
-            r"(?:us\$|usd|(?<![a-z])\$)\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
-            r"|\b(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*dolares\b",
+            rf"(?:us\$|usd|(?<![a-z])\$)\s*{num_pat}|\b{num_pat}\s*dolares\b",
             norm_q,
         )
         usd_amounts: list[Decimal] = []
@@ -820,7 +836,7 @@ class ComplianceEngine:
             except InvalidOperation:
                 continue
 
-        if has_brl and not usd_amounts:
+        if has_brl_conversion:
             return {
                 "acao": "abster_e_encaminhar",
                 "status_crag": "INCORRECT",
@@ -849,18 +865,38 @@ class ComplianceEngine:
         if taxa_fixa is None:
             return None
 
-        saldo_usd = usd_amounts[0]
-        # Determine quota price: explicit second USD value if question mentions cota price, else dynamic from 2.2
+        # Role-based extraction BEFORE positional fallback (handles inverted order and PT-BR thousands in quota price)
         m_cota_price = re.search(
-            r"cota\s+(?:vale|a|custa|custar|de|por)?\s*(?:us\$|usd|\$)\s*(\d+(?:[.,]\d{1,2})?)",
+            rf"(?:cota|preco(?:\s+da\s+cota)?)\s+(?:de\s+|vale\s+|a\s+|custa\s+|custar\s+|por\s+|eh?\s+|=\s*)*(?:us\$|usd|(?<![a-z])\$)\s*{num_pat}"
+            rf"|(?:us\$|usd|(?<![a-z])\$)\s*{num_pat}\s*(?:por\s+cota|cada\s+cota)",
             norm_q,
         )
+        m_saldo = re.search(
+            rf"(?:converto|converter|aplico|aplicar|invisto|investir|envio|enviar|tenho|saldo(?:\s+convertido)?(?:\s+for|\s+de|\s+e)?)\s+"
+            rf"(?:um\s+saldo\s+de\s+)?(?:us\$|usd|(?<![a-z])\$)\s*{num_pat}",
+            norm_q,
+        )
+
+        preco_cota: Decimal | None = None
         if m_cota_price:
-            preco_cota = parse_ptbr_decimal(m_cota_price.group(1))
-        elif len(usd_amounts) >= 2:
-            preco_cota = usd_amounts[1]
+            preco_cota = parse_ptbr_decimal(m_cota_price.group(1) or m_cota_price.group(2))
+
+        saldo_usd: Decimal | None = None
+        if m_saldo:
+            saldo_usd = parse_ptbr_decimal(m_saldo.group(1))
+        elif preco_cota is not None and len(usd_amounts) >= 2:
+            # Pick the remaining USD value that is not the quota price
+            remaining = [v for v in usd_amounts if v != preco_cota]
+            saldo_usd = remaining[0] if remaining else usd_amounts[0]
         else:
-            preco_cota = preco_padrao
+            saldo_usd = usd_amounts[0]
+
+        if preco_cota is None:
+            if len(usd_amounts) >= 2:
+                remaining = [v for v in usd_amounts if v != saldo_usd]
+                preco_cota = remaining[0] if remaining else usd_amounts[1]
+            else:
+                preco_cota = preco_padrao
 
         if preco_cota is None or preco_cota <= 0:
             return None
@@ -887,7 +923,7 @@ class ComplianceEngine:
                     f"(item 2.1), não havendo saldo líquido positivo para compra de cotas. "
                     "Encaminhei para confirmação humana."
                 ),
-                "limite": "Saldo insuficiente após desconto da taxa fixa de US$ 10 (valores 100% FICTÍCIOS).",
+                "limite": f"Saldo insuficiente após desconto da taxa fixa de US$ {taxa_fixa} (valores 100% FICTÍCIOS).",
                 "handoff": self._build_handoff(True, "saldo_insuficiente_apos_taxa", "compliance-operacoes"),
             }
 
@@ -1004,8 +1040,11 @@ class ComplianceEngine:
                     "handoff": self._build_handoff(False),
                 }
 
-        # Identity validation question (Q07)
-        if re.search(r"\b(?:identidade|validada|validado|validar|enviei\s+todos)\b", norm_q):
+        # Identity validation question (Q07) — require KYC/identity/document context around 'validar'
+        if re.search(r"\b(?:identidade|enviei\s+todos)\b", norm_q) or (
+            re.search(r"\b(?:validad[oa]|validar)\b", norm_q)
+            and re.search(r"\b(?:identidade|cadastro|kyc|documentos?|arquivos?|ficha)\b", norm_q)
+        ):
             return {
                 "acao": "responder",
                 "status_crag": "CORRECT",
@@ -1170,7 +1209,7 @@ class ComplianceEngine:
                 if doc_id.lower() not in low:
                     return False
 
-        # 2. Numeric guardrail: preserve critical calculated figures from memoria_calculo
+        # 2. Numeric guardrail: preserve critical calculated figures with strict word boundaries
         mc = plan.get("memoria_calculo")
         if isinstance(mc, dict):
             def _fmt_num(val_str: Any) -> str:
@@ -1181,16 +1220,20 @@ class ComplianceEngine:
                 except Exception:
                     return str(val_str)
 
+            def _has_exact_number(num_str: str) -> bool:
+                if not num_str:
+                    return True
+                variants = {num_str, num_str.replace(".", ",")}
+                return any(bool(re.search(rf"(?<!\d){re.escape(v)}(?!\d)", low)) for v in variants)
+
             if "resto_usd" in mc:
-                liq = _fmt_num(mc.get("saldo_liquido_usd", ""))
-                if liq and liq not in low and liq.replace(".", ",") not in low:
+                if not _has_exact_number(_fmt_num(mc.get("saldo_liquido_usd", ""))):
                     return False
             elif mc.get("cotas_inteiras", 0) > 0:
-                if str(mc["cotas_inteiras"]) not in low:
+                if not _has_exact_number(str(mc["cotas_inteiras"])):
                     return False
             elif mc.get("taxa_fixa_usd"):
-                taxa = _fmt_num(mc["taxa_fixa_usd"])
-                if taxa and taxa not in low and taxa.replace(".", ",") not in low:
+                if not _has_exact_number(_fmt_num(mc["taxa_fixa_usd"])):
                     return False
 
         return True
@@ -1336,8 +1379,11 @@ class ComplianceEngine:
         if plan is None:
             plan = self._check_conflicts_and_source_removal(norm_q, vigentes, ranked)
 
-        # 3. Lina Rule 1: Anti-recommendation guardrail
-        if plan is None and re.search(
+        # 3. Lina Rule 1: Anti-recommendation guardrail (skip when asking what the document/regulamento recommends)
+        asks_what_doc_recommends = bool(
+            re.search(r"\b(?:regulamento|base|documento|politica|faq|clausula|item)\b.*\b(?:recomenda|diz|preve)\b", norm_q)
+        )
+        if plan is None and not asks_what_doc_recommends and re.search(
             r"\b(?:recomenda|recomendacao|vale\s+a\s+pena|onde\s+(?:devo\s+)?investir|"
             r"devo\s+(?:investir|aplicar|colocar|comprar)|melhor\s+investimento|reserva\s+de\s+emergencia)\b",
             norm_q,
@@ -1388,8 +1434,19 @@ class ComplianceEngine:
             return None
 
         # 6. Out-of-scope check: Imposto de Renda / Tributação (Q08, D03, A08)
-        # Only abstains if active corpus truly has no substantive rule covering this topic
-        if plan is None and re.search(r"\b(?:imposto\s+de\s+renda|\bir\b|irpf|receita\s+federal|declaro|declarar)\b", norm_q):
+        # Never match lowercase verb "ir"; require explicit IR/tax context around "declaro/declarar"
+        asks_ir_tax = bool(
+            re.search(r"\b(?:imposto\s+de\s+renda|irpf|receita\s+federal|tribut(?:o|os|acao|aria|ario))\b", norm_q)
+            or re.search(r"\bIR\b", pergunta)
+            or (
+                re.search(r"\b(?:declaro|declarar)\b", norm_q)
+                and (
+                    re.search(r"\b(?:imposto|renda|tribut|receita)\b", norm_q)
+                    or re.search(r"\bIR\b", pergunta)
+                )
+            )
+        )
+        if plan is None and asks_ir_tax:
             substantive = _find_substantive_clause(("imposto de renda", "irpf", "tributacao", "receita federal"))
             if substantive is not None:
                 plan = {
@@ -1478,7 +1535,7 @@ class ComplianceEngine:
         # 9. Settlement time (Liquidação) vs Solicitation time (Q09, H08)
         if plan is None and re.search(
             r"\b(?:liquidacao|quantas\s+horas|em\s+quantos\s+dias\s+uteis|recebo\s+o\s+dinheiro|"
-            r"dinheiro\s+cai|cai\s+por\s+pix|cai\s+na\s+conta|ted|pix)\b",
+            r"dinheiro\s+cai|vai\s+cair|cair\s+na\s+conta|cai\s+por\s+pix|cair\s+por\s+pix|cai\s+na\s+conta|ted|pix)\b",
             norm_q,
         ):
             reg_72 = self._find_active_clause(vigentes, "regulamento", "7.2")
@@ -1504,24 +1561,41 @@ class ComplianceEngine:
                 "handoff": self._build_handoff(True, "prazo_liquidacao_nao_definido", "compliance-operacoes"),
             }
 
-        # 10. Redemption rules, Future version check (D01), Historical comparison (Q03), and Active version (Q01, Q02, D02)
+        # 10. Redemption rules, Future version check (D01, v2 in Sep 2026), Historical comparison (Q03), and Active version
         if plan is None and re.search(
-            r"\b(?:resgate|resgatar|resgato|sacar|saque|retirar|carencia|60\s+dias|30\s+dias|15\s+dias|versao\s+3|documento\s+antigo)\b",
+            r"\b(?:resgate|resgatar|resgato|sacar|saque|retirar|carencia|60\s+dias|30\s+dias|15\s+dias|versao\s+[23]|v[23]|documento\s+antigo)\b",
             norm_q,
         ):
             reg_72 = self._find_active_clause(vigentes, "regulamento", "7.2")
             reg_91 = self._find_active_clause(vigentes, "regulamento", "9.1")
             if reg_72:
                 prazo = self._extract_redemption_days(reg_72)
-                future_reg = next((d for d in futuros if d.doc_type == "regulamento"), None)
+                future_regs = [d for d in futuros if d.doc_type == "regulamento"]
                 hist_reg_72 = next(
                     (c for d in historicos if d.doc_type == "regulamento" for c in d.clauses if c.item == "7.2"),
                     None,
                 )
 
-                # Asking if a future version (e.g. 15 dias / v3) already applies today (D01)
-                if future_reg and re.search(r"\b(?:futura|futuro|15\s+dias|versao\s+3|v3|2027)\b", norm_q):
-                    fut_72 = next((c for c in future_reg.clauses if c.item == "7.2"), None)
+                # Dynamically match any future regulamento referenced by version, days, year, or "futura"
+                matched_future_reg: DocumentMeta | None = None
+                for freg in future_regs:
+                    f72 = next((c for c in freg.clauses if c.item == "7.2"), None)
+                    fdays = self._extract_redemption_days(f72) if f72 else None
+                    vmaj = freg.versao.split(".")[0]
+                    fyear = str(freg.vigencia_inicio.year)
+                    if (
+                        re.search(rf"\b(?:versao\s+{vmaj}|v{vmaj})\b", norm_q)
+                        or (fdays is not None and re.search(rf"\b{fdays}\s+dias\b", norm_q) and fdays != prazo)
+                        or (fyear != str(ref_date.year) and re.search(rf"\b{fyear}\b", norm_q))
+                    ):
+                        matched_future_reg = freg
+                        break
+                if matched_future_reg is None and future_regs and re.search(r"\b(?:futura|futuro)\b", norm_q):
+                    matched_future_reg = future_regs[0]
+
+                # Asking if a future version (e.g. v3/15d in Oct 2026, or v2/30d in Sep 2026) already applies today
+                if matched_future_reg is not None:
+                    fut_72 = next((c for c in matched_future_reg.clauses if c.item == "7.2"), None)
                     fut_days = self._extract_redemption_days(fut_72) if fut_72 else None
                     plan = {
                         "acao": "responder",
@@ -1533,8 +1607,8 @@ class ComplianceEngine:
                         "conclusao": (
                             f"Não. Em {format_br_date(ref_date)}, vale o regulamento {reg_72.versao} ({reg_72.doc_id}), "
                             f"com pedido de resgate a partir de {prazo} dias corridos após a aquisição. "
-                            f"A versão futura ({future_reg.versao}, com {fut_days} dias) só entra em vigor a partir de "
-                            f"{format_br_date(future_reg.vigencia_inicio)}, e uma versão futura não é vigente antes da data indicada (item 9.1)."
+                            f"A versão futura ({matched_future_reg.versao}, com {fut_days} dias) só entra em vigor a partir de "
+                            f"{format_br_date(matched_future_reg.vigencia_inicio)}, e uma versão futura não é vigente antes da data indicada."
                         ),
                         "limite": "Versões futuras são bloqueadas antes da data de início de vigência.",
                         "handoff": self._build_handoff(False),
@@ -1559,16 +1633,29 @@ class ComplianceEngine:
                         "limite": "O prazo informado refere-se ao pedido de resgate; o prazo de liquidação não está definido nesta base.",
                         "handoff": self._build_handoff(False),
                     }
-                # Standard active redemption question (Q01, Q02, D02, H01-H03)
+                # Standard active redemption question (Q01, Q02, D02, H01-H03, boundary == prazo)
                 else:
-                    asks_before = bool(re.search(r"\b(?:antes\s+de|com\s+(\d+)\s+dias)\b", norm_q))
+                    asks_before_strict = bool(re.search(r"\bantes\s+de\b", norm_q))
+                    asks_at_days = bool(re.search(r"\bcom\s+(\d+)\s+dias\b", norm_q))
                     m_days = re.search(r"(?:antes\s+de|com)\s+(\d+)\s+dias", norm_q)
                     requested_days = int(m_days.group(1)) if m_days else None
-                    if asks_before and prazo is not None and (requested_days is None or requested_days <= prazo):
+                    if asks_before_strict and prazo is not None and (requested_days is None or requested_days <= prazo):
                         lead = (
                             f"Não no cenário vigente em {format_br_date(ref_date)}: "
                             f"o pedido de resgate só pode ser apresentado a partir de {prazo} dias corridos após a aquisição "
                             f"({reg_72.doc_id}, versão {reg_72.versao}, item 7.2). "
+                        )
+                    elif asks_at_days and prazo is not None and requested_days is not None and requested_days < prazo:
+                        lead = (
+                            f"Não no cenário vigente em {format_br_date(ref_date)}: "
+                            f"com {requested_days} dias ainda não é possível, pois o pedido de resgate só pode ser apresentado "
+                            f"a partir de {prazo} dias corridos após a aquisição ({reg_72.doc_id}, versão {reg_72.versao}, item 7.2). "
+                        )
+                    elif asks_at_days and prazo is not None and requested_days is not None and requested_days >= prazo:
+                        lead = (
+                            f"Sim, no cenário vigente em {format_br_date(ref_date)}: "
+                            f"com {requested_days} dias já é possível solicitar, pois o pedido de resgate pode ser apresentado "
+                            f"a partir de {prazo} dias corridos após a aquisição ({reg_72.doc_id}, versão {reg_72.versao}, item 7.2). "
                         )
                     else:
                         lead = (
@@ -1676,7 +1763,7 @@ class ComplianceEngine:
                     "handoff": self._build_handoff(True, "ausencia_de_evidencia_na_base_ativa", "compliance-revisao-humana"),
                 }
 
-        # 14. Optional LLM synthesis (1 call, Spotlighted, 6s timeout, deterministic fallback)
+        # 14. Optional LLM synthesis (1 call, Spotlighted, 30s timeout, deterministic fallback)
         conclusao_final, motor_utilizado = self._synthesize_with_llm(pergunta, ref_date, plan, vigentes)
 
         # 15. Backend-injected literal citation (100% immune to LLM misquoting)
