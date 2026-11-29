@@ -16,6 +16,7 @@ data/logs/*.db
 *.sqlite
 *.jsonl
 data/eval/perguntas-holdout.json
+data/eval/holdout_freeze_sha256.txt
 .agents/
 skills-lock.json
 .DS_Store

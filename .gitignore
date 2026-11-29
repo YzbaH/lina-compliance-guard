@@ -29,3 +29,7 @@ data/logs/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local tooling / lockfiles
+.agents/
+skills-lock.json
