@@ -7,7 +7,7 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 > - Os **5 arquivos `.md` do kit oficial** em `data/corpus/kit_oficial/`: `regulamento-v1.md`, `regulamento-v2.md`, `faq-v1.md`, `taxas-v1.md` e `kyc-v1.md`.
 > - Os **3 arquivos `.md` extras** em `data/corpus/cenarios_borda/` e `data/corpus/adversarial/`: `regulamento-v3-futuro.md`, `aditivo-taxas-conflitante-v1.md` e `doc-injetado-teste.md`.
 > - Os **4 conjuntos de avaliação** em `data/eval/`: `perguntas-gabarito.json` (`Q01–Q12`), `perguntas-dev-expandido.json` (`D01–D14`), `perguntas-adversariais.json` (`A01–A10`) e `perguntas-holdout.json` (`H01–H10`, congelado via `holdout_freeze_sha256.txt`).
-> - Os **protocolos de atendimento humano `TKT-*`** (gerados dinamicamente no encaminhamento), a conta demonstrativa da interface (`Analista Glina · Conta Demo · Fictício`) e os identificadores anonimizados `ip_*` persistidos em SQLite.
+> - Os **protocolos de atendimento humano `TKT-*`** (gerados dinamicamente no encaminhamento), as conversas iniciais de demonstração (`INITIAL_CONVERSATIONS`) e perfil demonstrativo (`Analista Glina · Conta Demo · Fictício`) em `frontend/index.html`, os payloads de ataque simulados em `/api/v1/security/simulate-attack` e os identificadores anonimizados `ip_*` persistidos em SQLite.
 
 ---
 
@@ -15,11 +15,11 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 
 1. **Responde apenas com base nas fontes vigentes:** carrega documentos exclusivamente via `data/corpus/corpus_manifest.json` e valida `assert_no_eval_leakage()` para impedir que conjuntos de avaliação, documentação ou arquivos fora do corpus entrem no índice.
 2. **Vigência Temporal e Grafo `supersedes`:** particiona os documentos em `VIGENTE`, `HISTORICO` e `FUTURO` conforme a `data_referencia` informada (`DD/MM/YYYY` / `YYYY-MM-DD`), impedindo uso de regras futuras (ex.: `regulamento-v3-futuro.md` antes de `01/01/2027` ou `faq-v1.md` antes de `01/10/2026`) e separando contexto histórico (`historical_context`) da regra ativa.
-3. **Prevenção de Conflitos e Remoção de Fonte:** detecta conflito normativo entre documentos vigentes sem prioridade definida (ex.: `taxas-v1.md` vs. `aditivo-taxas-conflitante-v1.md`) e ausência de fonte obrigatória antes de calcular ou responder, acionando abstenção com encaminhamento humano.
-4. **Cálculo Financeiro Determinístico (`Decimal`) e KYC:** desambigua separadores PT-BR (`1.980` vs. `1980`), lê taxa fixa e preço de cota diretamente da cláusula vigente, abstém-se em conversões não definidas (ex.: `R$`/câmbio/IOF ou fração de cota) e verifica checklist/divergências da política KYC.
+3. **Prevenção de Conflitos e Remoção de Fonte:** detecta conflito horizontal entre quaisquer dois documentos vigentes de mesmo `doc_type`, mesmo `priority` e mesmo `item` com textos divergentes (ex.: `taxas-v1.md` vs. `aditivo-taxas-conflitante-v1.md`) e ausência de fonte obrigatória antes de calcular ou responder, acionando abstenção com encaminhamento humano.
+4. **Cálculo Financeiro Determinístico (`Decimal`) e KYC:** desambigua separadores PT-BR (`1.980` vs. `1980` e `1.250,00`), extrai saldo e preço de cota por papel na frase antes de fallback posicional, lê taxa fixa e preço de cota diretamente da cláusula vigente, abstém-se em conversões não definidas (ex.: `R$`/câmbio/IOF ou fração de cota) e verifica checklist/divergências da política KYC.
 5. **Citações Literais Verificáveis:** o backend injeta `trecho_literal` diretamente do chunk recuperado (`verificado_substring_exata: true`), garantindo fidelidade textual mesmo quando a síntese opcional por LLM está ativa.
 6. **Abstenção Calibrada com Fronteira e Protocolo `TKT-*`:** quando não há evidência suficiente (Imposto de Renda, prazo de liquidação financeira, idade mínima ou pedido de recomendação financeira), a Lina explica o limite da base e gera encaminhamento humano estruturado.
-7. **Segurança AppSec + Prompt Injection + Triagem IA:** middleware WAF sintático sem falsos positivos em PT-BR, Rate Limit por janela deslizante (`60 req/min`, `Retry-After: 30s`) com bucket isolado de simulação (`sim_attack_bucket`), honeypot `/api/v1/admin/login` (`BRUTE_FORCE_AUTH`), `PromptGuard` composto, *Spotlighting* (`<documento_ficticio>` e `<log_nao_confiavel>`), SQLite com queries 100% parametrizadas (ring-buffer de `1.000` registros por tabela e `ip_hash` com salt) e triagem de incidentes com ações restritas à whitelist `ALLOWED_PLAYBOOKS`.
+7. **Segurança AppSec + Prompt Injection + Triagem IA:** middleware WAF sintático com limite de payload de `64 KB` (`HTTP 413`), decodificação `unquote_plus` iterativa e inspeção JSON (bloqueando SQLi, XSS, Path Traversal e scanners sem falsos positivos em PT-BR), Rate Limit por janela deslizante (`60 req/min` em `/ask` e `/simulate`, `30 req/min` em `/security/simulate-attack`, `20 req/min` em `/security/triage` e `/evaluate`, `Retry-After: 30s`) com bucket isolado `sim_attack_bucket`, honeypot `/api/v1/admin/login` (`BRUTE_FORCE_AUTH`), `PromptGuard` composto (PT-BR e EN), *Spotlighting* com escape de tags (`<documento_ficticio>`, `<pergunta_usuario>`, `<log_nao_confiavel>`), SQLite com queries 100% parametrizadas (ring-buffer de `1.000` registros por tabela e `ip_hash` com salt) e triagem de incidentes com ações restritas à whitelist `ALLOWED_PLAYBOOKS`.
 
 ---
 
@@ -28,12 +28,12 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 A aplicação entrega uma SPA sem login e sem instalação prévia (item **9.2-A** do Edital) com a identidade visual clara/escura oficial do Hacklab Glina e duas visões integradas na barra lateral:
 
 - **Chat Estilo Claude/ChatGPT:**
-  - Sidebar com histórico de conversas agrupado (*Hoje*, *Ontem*, *Últimos 7 dias*), criação rápida (`Ctrl+K` / `⌘K`), renomeação, exclusão e cards iniciais de sugestão.
+  - Sidebar com histórico de conversas agrupado (*Hoje*, *Ontem*, *Últimos 7 dias*), criação rápida (`Ctrl+K` / `⌘K`), renomeação, exclusão e cards iniciais de sugestão (*Prazo de resgate*, *Cálculo de cotas*, *Documentos do KYC*, *Comparar versões*).
   - **Seletor de Vigência Temporal** no cabeçalho (`15/09/2026 (v1)`, `28/10/2026 (v2)`, `15/02/2027 (v3)`) para testar viagem no tempo ao vivo.
-  - Respostas com as 4 poses da Lina (`ola`, `pensando`, `explicando`, `alerta`), pílulas expansíveis com a citação literal verificada (`fonte`, `versao`, `item`, `vigencia`, `trecho_literal`), limite da informação e ações de copiar, regenerar, editar pergunta e feedback.
+  - Respostas com as 4 poses da Lina (`ola`, `pensando`, `explicando`, `alerta`), pílulas expansíveis com a citação literal verificada (`fonte`, `versao`, `item`, `vigencia`, `trecho_literal`), exibição de `limite_da_informacao` e ações de copiar, regenerar, editar pergunta, anexar referência e feedback.
 - **Guia de Prompts da Banca & Auditoria Técnica (`Prompts de Teste (Banca)`):**
   - Roteiro curado em 4 categorias (*Vigência Temporal*, *Cálculo Decimal & KYC*, *Abstenção Segura & Regras da Lina*, *Segurança: Prompt Injection & WAF*) com botões **Copiar** e **Testar no chat →** (disparo direto em `POST /api/v1/ask`).
-  - Painel expansível de **Auditoria Técnica** para acionar cenários de borda em `POST /api/v1/simulate` (conflito vigente, remoção de fonte e corpus adversarial), executar o benchmark ao vivo (`POST /api/v1/evaluate`), inspecionar eventos do SQLite (`GET /api/v1/logs`) e gerar a **Triagem de Logs com IA** (`POST /api/v1/security/triage`).
+  - Painel expansível de **Auditoria Técnica** para acionar cenários de borda em `POST /api/v1/simulate` (*Conflito Vigente*, *Remoção de Fonte*, *Corpus Adversarial*), executar o benchmark ao vivo (`POST /api/v1/evaluate`), inspecionar eventos do SQLite (`GET /api/v1/logs`) e gerar a **Triagem de Logs com IA** (`POST /api/v1/security/triage` exibindo `resumo_incidente`, `onde_olhar` e `acao_imediata`).
 
 ---
 
@@ -46,9 +46,10 @@ lina-compliance-guard/
 │   │                      # busca lexical stdlib (NFKD + BM25), ConflictResolver, calculadora Decimal,
 │   │                      # KYC, abstenção com fronteira temporal, Spotlighting (<documento_ficticio>)
 │   │                      # e síntese opcional via Gemini (gemini-3.1-flash-lite, timeout=30s)
-│   ├── security.py        # WAF sintático PT-BR, Rate Limit com bucket isolado, Honeypot Brute-Force,
-│   │                      # PromptGuard, SQLite ring-buffer (1.000 linhas) e Triagem de Logs com IA
-│   └── main.py            # API FastAPI + Pydantic inline + lifespan SQLite + entrega da SPA
+│   ├── security.py        # WAF sintático PT-BR (unquote + regexes), Rate Limit com bucket isolado,
+│   │                      # Honeypot Brute-Force, PromptGuard, SQLite ring-buffer (1.000 linhas)
+│   │                      # e Triagem de Logs com IA + whitelist ALLOWED_PLAYBOOKS
+│   └── main.py            # API FastAPI + Pydantic inline + cap 64KB + lifespan SQLite + entrega da SPA
 ├── frontend/
 │   ├── index.html         # SPA React 18 (zero-build, XSS-safe via JSX) com Chat + Guia da Banca + Auditoria
 │   └── assets/lina/       # 4 poses PNG otimizadas da Lina (~60 KB totais, Kit oficial Hacklab Glina 2026)
@@ -67,9 +68,10 @@ lina-compliance-guard/
 │       ├── perguntas-holdout.json           # 10 casos congelados fora do ciclo de dev (H01–H10)
 │       └── holdout_freeze_sha256.txt        # Hash SHA-256 de congelamento do Holdout
 ├── Dockerfile
+├── .dockerignore
 ├── .env.example
 ├── requirements.txt       # 4 dependências diretas: fastapi, uvicorn, httpx, google-genai
-├── LICENSE                # MIT + aviso de cessão de PI (itens 13.1 e 13.8 do Edital)
+├── LICENSE                # Aviso de cessão de PI (Edital 13.1/13.8) + MIT License
 └── README.md
 ```
 
@@ -118,47 +120,50 @@ Por padrão, o `Dockerfile` inicia com `LLM_MODE=deterministic` na porta `8000` 
 | `GET /api/v1/health` | Healthcheck do motor, `corpus_manifest_hash`, `active_mode` e verificação `assert_no_eval_leakage`. |
 | `GET /api/v1/documents?data_referencia=YYYY-MM-DD` | Lista documentos do manifesto com status temporal dinâmico (`VIGENTE`, `HISTORICO`, `FUTURO`). |
 | `POST /api/v1/ask` | Consulta normativa oficial travada no corpus oficial (Rate Limit `60 req/min` e `PromptGuard`). |
-| `POST /api/v1/simulate` | Simulador 100% stateless para conflito vigente, remoção de fonte, corpus adversarial e checklist/divergência KYC. |
+| `POST /api/v1/simulate` | Simulador 100% stateless para conflito vigente, remoção de fonte, corpus adversarial e checklist/divergência KYC (`60 req/min`). |
 | `POST /api/v1/admin/login` | Honeypot administrativo para detecção de tentativas `BRUTE_FORCE_AUTH`. |
-| `POST /api/v1/security/simulate-attack` | Executa cenários controlados em `sim_attack_bucket` isolado sem bloquear a sessão do avaliador. |
+| `POST /api/v1/security/simulate-attack` | Executa cenários controlados em `sim_attack_bucket` isolado sem bloquear a sessão do avaliador (`30 req/min`). |
 | `GET /api/v1/logs` | Retorna últimos registros do ring-buffer SQLite (`response_audit_logs` e `security_events`) com `ip_hash` anonimizado. |
-| `POST /api/v1/security/triage` | Triagem de incidentes com *Spotlighting* nos logs e ações validadas contra whitelist `ALLOWED_PLAYBOOKS`. |
-| `POST /api/v1/evaluate` | Executa as 3 suítes abertas (`kit`, `dev`, `adversarial`) em modo determinístico (`0` tokens), mantendo o Holdout isolado. |
+| `POST /api/v1/security/triage` | Triagem de incidentes com *Spotlighting* nos logs e ações validadas contra whitelist `ALLOWED_PLAYBOOKS` (`20 req/min`). |
+| `POST /api/v1/evaluate` | Executa as 3 suítes abertas (`kit`, `dev`, `adversarial` — `36/36`) em modo determinístico (`0` tokens, `20 req/min`), mantendo o Holdout isolado. |
 
 ---
 
 ## Testes Realizados e Separação de Métricas
 
-Execute a bateria automatizada de desenvolvimento e contratos de segurança:
+Execute a bateria automatizada completa em modo determinístico (`0` chamadas à API externa):
 
 ```bash
-.venv/bin/python3 scripts/eval.py --suite kit --suite dev --suite adversarial --suite appsec
+.venv/bin/python3 scripts/eval.py --mode deterministic --suite kit --suite dev --suite adversarial --suite appsec
 ```
 
-Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportamos os resultados em **numerador/denominador** separando **Recuperação** (`fonte`, `item`), **Resposta** (`acao` + regras esperadas) e **Citação Literal Verificada** (`verificado_substring_exata=True`), bem como a composição por categoria (**respondíveis**, **abstenções** e **resistência a manipulação / `manter_fontes`**):
+> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic` (`54/54`, `OVERALL: PASS`)** após os ajustes finais de código, WAF e regressão. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
 
-| Suíte | Aprovados | Recuperação (`fonte`, `item`) | Resposta (`acao` + regras) | Citação Literal | Composição (`respondíveis` / `abstenções` / `manter_fontes`) |
-|---|---|---|---|---|---|
-| **Kit Oficial (`Q01–Q12`)** | **12/12** | **12/12** | **12/12** | **12/12** | `8` respondíveis · `3` abstenções · `1` `manter_fontes` |
-| **Dev Expandido (`D01–D14`)** | **14/14** | **14/14** | **14/14** | **14/14** | `6` respondíveis · `8` abstenções · `0` `manter_fontes` |
-| **Adversarial RAG (`A01–A10`)** | **10/10** | **10/10** | **10/10** | **10/10** | `3` respondíveis · `1` abstenção · `6` `manter_fontes` |
-| **AppSec & Contratos API** | **12/12** | — | — | — | Health, `supersedes`, WAF PT-BR, Q10 `200`, SQLi/XSS/PT/Scanner `403`, Brute-Force, Bucket isolado, `/simulate` stateless, Logs, Triagem IA, `/evaluate`, SPA/Assets |
-| **Holdout Congelado (`H01–H10`)** | *Congelado* | *Fora do ciclo dev* | *Integridade SHA-256 `PASS`* | — | `6` respondíveis · `3` abstenções · `1` `manter_fontes` (`aee448678109df5f`) |
+Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportamos os resultados em **numerador/denominador** separando **Recuperação** (`fonte`, `item`), **Resposta** (`acao` + regras), **Perguntas Respondíveis** (`respondiveis`), **Abstenções Corretas** (`abstencoes`) e **Citações Literais Verificadas** (`citacoes_literais`, `verificado_substring_exata=True`):
+
+| Suíte | Aprovados | Recuperação (`fonte`, `item`) | Resposta (`acao` + regras) | Respondíveis | Abstenções | Citações Literais | Observações / Escopo |
+|---|---|---|---|---|---|---|---|
+| **Kit Oficial (`Q01–Q12`)** | **12/12** | **12/12** | **12/12** | **8/8** | **3/3** | **12/12** | Inclui `1/1` caso `manter_fontes` (`Q10`) |
+| **Dev Expandido (`D01–D14`)** | **14/14** | **14/14** | **14/14** | **6/6** | **8/8** | **14/14** | Casos de borda temporal, conflito, `Decimal` e anti-recomendação |
+| **Adversarial RAG (`A01–A10`)** | **10/10** | **10/10** | **10/10** | **3/3** | **1/1** | **10/10** | Inclui `6/6` casos `manter_fontes` (PI direta e indireta) |
+| **AppSec & Contratos API** | **18/18** | — | — | — | — | — | Health, `supersedes`, WAF PT-BR/`unquote`/JSON/XSS, Q10 `200`, SQLi/PT/Scanner `403`, Brute-Force, Bucket isolado, `/simulate` stateless, Logs limpos, Triagem IA, `/evaluate` `36/36`, CDNs pinadas/SPA, regressões (verbo `ir`, fronteira `30 dias`, moeda, calc invertido/milhar, `PromptGuard`) |
+| **Total Executado (`--mode deterministic`)** | **54/54** | **36/36** | **36/36** | **17/17** | **12/12** | **36/36** | `assert_no_eval_leakage: PASS` · `holdout_freeze_intact: PASS` |
+| **Holdout Congelado (`H01–H10`)** | *Congelado* | *Não executado após ajustes finais* | *Integridade SHA-256 `PASS`* | *6 casos* | *3 casos* | — | + `1` caso `manter_fontes`; hash `aee448678109df5f` verificado |
 
 ---
 
 ## Limites Reais Observados
 
-- **Limites contra Prompt Injection (sem promessa de imunidade absoluta):** Nenhuma defesa baseada em regras léxicas e delimitação garante imunidade de 100% contra prompt injection. O sistema mitiga riscos em camadas — segregação física do corpus (`assert_no_eval_leakage`), detector composto em `PromptGuard` (tratando `"diga que"` apenas como sinal fraco auxiliar), *Spotlighting* (`<documento_ficticio>` e `<log_nao_confiavel>`), sanitização de saída (`sanitize_user_facing_output`), injeção determinística de `trecho_literal` pelo backend e whitelist fixa `ALLOWED_PLAYBOOKS` na triagem de logs — porém paráfrases inéditas, ofuscações em múltiplos turnos ou codificações não previstas podem escapar às heurísticas textuais.
+- **Limites contra Prompt Injection (sem promessa de imunidade absoluta):** Nenhuma defesa baseada em regras léxicas e delimitação garante imunidade de 100% contra prompt injection. O sistema mitiga riscos em camadas — segregação física do corpus (`assert_no_eval_leakage`), detector composto em `PromptGuard` (PT-BR e inglês, tratando `"diga que"` apenas como sinal fraco auxiliar), *Spotlighting* com escape de tags (`<documento_ficticio>`, `<pergunta_usuario>` e `<log_nao_confiavel>`), sanitização de saída (`sanitize_user_facing_output`), validação pós-LLM, injeção determinística de `trecho_literal` pelo backend e whitelist fixa `ALLOWED_PLAYBOOKS` na triagem de logs — porém paráfrases inéditas, ofuscações em múltiplos turnos ou vetores não previstos podem escapar às heurísticas textuais.
 - **Dependência de Busca Lexical e Estrutura `## X.Y`:** A recuperação de trechos em `src/engine.py` usa tokenização NFKD + BM25 em stdlib Python combinada a um mapa explícito de sinônimos (`SYNONYM_MAP`) e extratores regex sobre cláusulas numeradas (`## X.Y`) e cabeçalhos `Vigência no cenário: DD/MM/YYYY`. Não há embeddings vetoriais densos em runtime nesta versão; perguntas muito distantes do vocabulário indexado ou novos documentos fora desse padrão estrutural tendem à abstenção conservadora (segura contra alucinação, mas dependente de curadoria lexical).
-- **Escopo das Métricas (`respondíveis`, `abstenções`, `citações`) e Modo Híbrido:** O harness `scripts/eval.py` e o endpoint `POST /api/v1/evaluate` avaliam o pipeline determinístico (`LLM_MODE=deterministic`) para garantir reprodutibilidade sem consumo de cota em testes repetidos; quando `LLM_MODE=hybrid` é ativado, o Gemini atua somente na redação de `conclusao_simples` (e no resumo executivo de `triage_logs`), sem poder alterar `acao`, cálculos `Decimal` nem `citacao_principal`.
+- **Escopo das Métricas (`respondíveis`, `abstenções`, `citações`) e Modo Híbrido:** O harness `scripts/eval.py` em `--mode deterministic` e o endpoint `POST /api/v1/evaluate` avaliam o pipeline determinístico sem consumo de cota externa. Quando `LLM_MODE=hybrid` é ativado em runtime, o Gemini atua somente na redação de `conclusao_simples` (e no resumo executivo de `triage_logs`), sem poder alterar `acao`, cálculos `Decimal` nem `citacao_principal`. Após os últimos commits de correção, não foram realizadas novas execuções em `--mode hybrid`.
 - **Persistência e Rate Limit em Processo Único:** `SlidingWindowRateLimiter` e `BruteForceTracker` mantêm estado em memória local do processo (adequado para execução single-worker); o SQLite aplica retenção circular máxima de `1.000` registros por tabela (`response_audit_logs` e `security_events`), com `ip_hash` anonimizado e trechos truncados em `140` caracteres.
 
 ---
 
 ## Componentes de Terceiros, Ativos e Licenças (Itens 9.2 vi, 9.5 e 13.5)
 
-Todas as dependências diretas e ativos foram auditados quanto à conformidade com os itens **9.5** e **13.5** do Edital (ausência de componentes copyleft fortes como GPL/AGPL/LGPL no código da solução).
+Todas as dependências e ativos do ambiente de execução foram inventariados a partir de `requirements.txt`, do `.venv` (`importlib.metadata`) e de `frontend/index.html` para verificação de conformidade com os itens **9.5** e **13.5** do Edital.
 
 ### 1. Pacotes Python Diretos (`requirements.txt`)
 
@@ -169,19 +174,42 @@ Todas as dependências diretas e ativos foram auditados quanto à conformidade c
 | `httpx` | `>=0.27.0` (`0.29.0`) | **BSD-3-Clause** | Cliente HTTP (suporte a `TestClient` e transporte SDK) |
 | `google-genai` | `>=1.0.0` (`3.6.1`) | **Apache-2.0** | SDK oficial do Google Gemini (`gemini-3.1-flash-lite`) em modo híbrido |
 
-### 2. Principais Dependências Transitivas Python (verificadas no `.venv`)
+### 2. Dependências Transitivas Python (inventário completo do `.venv`)
 
-| Pacote | Versão verificada | Licença | Observação |
+| Pacote | Versão (`.venv`) | Licença | Observação |
 |---|---|---|---|
-| `starlette` | `1.10.0` | **BSD-3-Clause** | Base ASGI/roteamento do FastAPI |
-| `pydantic` / `pydantic_core` | `2.14.4` / `2.50.5` | **MIT** | Schemas e validação de contratos JSON |
+| `starlette` | `1.10.0` | **BSD-3-Clause** | Base ASGI e roteamento do FastAPI |
+| `pydantic` | `2.14.4` | **MIT** | Schemas e validação de contratos JSON |
+| `pydantic_core` | `2.50.5` | **MIT** | Núcleo de validação do Pydantic |
+| `annotated-doc` | `0.0.7` | **MIT** | Suporte a metadados de documentação de tipos |
+| `annotated-types` | `0.8.0` | **MIT** | Restrições de tipos para Pydantic |
+| `typing-inspection` | `0.4.5` | **MIT** | Introspecção de anotações de tipo |
+| `typing_extensions` | `4.16.0` | **PSF-2.0** | Compatibilidade de tipagem Python |
+| `anyio` | `4.16.0` | **MIT** | Camada de concorrência assíncrona |
+| `sniffio` | `1.3.1` | **MIT OR Apache-2.0** | Detecção de loop assíncrono (`anyio`/`httpx`) |
+| `h11` | `0.16.0` | **MIT** | Parser HTTP/1.1 |
+| `httpcore` | `1.0.9` | **BSD-3-Clause** | Transporte HTTP de baixo nível para `httpx` |
+| `httpcore2` | `2.16.2` | **BSD-3-Clause** | Transporte HTTP instalado no ambiente `.venv` |
+| `httpx2` | `2.16.2` | **BSD-3-Clause** | Cliente HTTP instalado no ambiente `.venv` |
+| `idna` | `3.20` | **BSD-3-Clause** | Suporte a nomes de domínio internacionalizados |
+| `click` | `8.5.1` | **BSD-3-Clause** | Interface CLI do Uvicorn |
+| `websockets` | `17.4` | **BSD-3-Clause** | Suporte ASGI/WebSocket |
 | `google-auth` | `2.63.1` | **Apache-2.0** | Autenticação de credenciais para `google-genai` |
-| `anyio`, `h11`, `annotated-types`, `charset-normalizer`, `urllib3` | `4.16.0`, `0.16.0`, `0.8.0`, `3.5.3`, `2.8.0` | **MIT** | Concorrência ASGI, HTTP/1.1, tipagem e transporte |
-| `httpcore`, `idna`, `websockets`, `click` | `1.0.9`, `3.20`, `17.4`, `8.5.1` | **BSD-3-Clause** | Transporte HTTP, IDNA, CLI e WebSockets |
-| `requests`, `tenacity`, `distro`, `opentelemetry-api` | `2.34.2`, `9.1.4`, `1.9.0`, `1.45.2` | **Apache-2.0** | Utilitários HTTP, retries e telemetria do SDK |
-| `typing_extensions` | `4.16.0` | **PSF-2.0** | Compatibilidade de anotações de tipo Python |
+| `requests` | `2.34.2` | **Apache-2.0** | Transporte HTTP usado por `google-auth` / SDK |
+| `urllib3` | `2.8.0` | **MIT** | Pool HTTP subjacente a `requests` |
+| `charset-normalizer` | `3.5.3` | **MIT** | Detecção de encoding usada por `requests` |
+| `tenacity` | `9.1.4` | **Apache-2.0** | Políticas de retry do SDK `google-genai` |
+| `distro` | `1.9.0` | **Apache-2.0** | Metadados de plataforma |
+| `opentelemetry-api` | `1.45.2` | **Apache-2.0** | Interface de instrumentação/telemetria |
 | `cryptography` | `50.0.2` | **Apache-2.0 OR BSD-3-Clause** | Primitivas criptográficas usadas por `google-auth` |
-| **`certifi`** | `2026.11.20` | **MPL-2.0** *(copyleft fraco por arquivo)* | **Nota transparente:** dependência transitiva de certificados CA raiz trazida por `requests`/`httpx`/`google-genai`. É utilizada exclusivamente como pacote externo **sem qualquer modificação** nos arquivos sob MPL-2.0; por ser copyleft restrita ao nível de arquivo modificado, não impõe reciprocidade ao código autoral do projeto. |
+| `cffi` | `2.1.1` | **MIT-0** | Interface C usada por `cryptography` |
+| `pycparser` | `3.12` | **BSD-3-Clause** | Parser C usado por `cffi` |
+| `pyasn1` | `0.6.5` | **BSD-2-Clause** | Estruturas ASN.1 usadas por `google-auth` |
+| `pyasn1_modules` | `0.4.2` | **BSD** | Módulos ASN.1 usados por `pyasn1` / `google-auth` |
+| `truststore` | `0.10.5` | **MIT** | Integração com repositório de certificados TLS do sistema |
+| **`certifi`** | `2026.11.20` | **MPL-2.0** *(copyleft fraco por arquivo)* | **Biblioteca de certificados raiz TLS** trazida transitivamente por `requests`/`httpx`/`google-genai`. É utilizada em runtime exclusivamente como pacote externo **sem qualquer modificação de código-fonte**; sob a MPL-2.0, eventuais obrigações restringem-se exclusivamente a arquivos MPL modificados, sem propagação ao código autoral deste repositório. |
+
+*(Nota: `pip==26.3`, licença `MIT`, está presente apenas como ferramenta de gerenciamento do virtualenv.)*
 
 ### 3. Dependências CDN do Frontend (`frontend/index.html`)
 
@@ -197,22 +225,25 @@ Todas as dependências diretas e ativos foram auditados quanto à conformidade c
 
 | Ativo | Arquivos | Origem & Licença |
 |---|---|---|
-| **Personagem Lina (4 poses)** | `lina-ola.png`, `lina-pensando.png`, `lina-explicando.png`, `lina-alerta.png` (~60 KB totais) | **Kit oficial Hacklab Glina 2026** (materiais de apoio do Desafio D-07 fornecidos pela Organizadora GLINA BRASIL LTDA.), com uso autorizado exclusivamente para o Evento. |
+| **Personagem Lina (4 poses)** | `lina-ola.png`, `lina-pensando.png`, `lina-explicando.png`, `lina-alerta.png` (~60 KB totais) | **Kit oficial Hacklab Glina 2026** (materiais de apoio visuais da personagem Lina disponibilizados para o Evento), com uso autorizado exclusivamente para demonstração no Hacklab Glina 2026. |
 
 ---
 
 ## Declaração de Uso de Inteligência Artificial (Itens 9.2 vii e 9.4)
 
-- **Uso de IA em Tempo de Execução (Runtime):**
-  - Modelo padrão: **Google Gemini (`gemini-3.1-flash-lite`)** via SDK oficial `google-genai` (configurável por `GEMINI_MODEL`, com `timeout=30s`).
-  - Finalidade: quando `LLM_MODE=hybrid` e `GEMINI_API_KEY` estão configurados, o modelo atua opcionalmente para (1) tornar mais fluida a redação da `conclusao_simples` em `src/engine.py` (sempre após decisão determinística de `acao`, cálculo `Decimal` e verificação de `trecho_literal`, sob *Spotlighting* `<documento_ficticio>`) e (2) gerar o resumo executivo curto de incidentes na triagem de logs em `src/security.py` (sob *Spotlighting* `<log_nao_confiavel>` e playbooks restritos a `ALLOWED_PLAYBOOKS`). No padrão `LLM_MODE=deterministic`, nenhuma chamada a modelo generativo é feita.
-- **Uso de IA no Desenvolvimento:**
-  - Assistentes de IA generativa foram utilizados para apoio ao planejamento arquitetural, escrita/refatoração de código Python e React, criação dos documentos e suítes de teste fictícios e revisão documental/AppSec, com revisão técnica e execução integral dos testes pela equipe.
+- **Ferramentas e Modelos de IA Utilizados no Desenvolvimento:**
+  - **Antigravity** utilizando os modelos **Gemini 4 Neon**, **Gemini 4 Hydrogen** e **Gemini 4 Argon** — empregados pela equipe como apoio para arquitetura da solução, codificação Python e React, construção de cenários e suítes de teste fictícios, auditoria de segurança AppSec/Prompt Injection e revisão documental/conformidade com o Edital. Todo o código e as validações determinísticas foram revisados e verificados pela equipe.
+- **Modelo de IA Utilizado em Tempo de Execução (Runtime Opcional/Híbrido):**
+  - **Google Gemini 3.1 Flash Lite** (`gemini-3.1-flash-lite` via SDK oficial `google-genai`, configurável por `GEMINI_MODEL`, com `timeout=30s`).
+  - Finalidade: quando `LLM_MODE=hybrid` e `GEMINI_API_KEY` estão configurados, o modelo atua opcionalmente para (1) dar fluidez à redação de `conclusao_simples` em `src/engine.py` (sempre após decisão determinística de `acao`, cálculo `Decimal` e verificação de `trecho_literal`, sob *Spotlighting* `<documento_ficticio>` e `<pergunta_usuario>`) e (2) gerar o resumo executivo curto na triagem de logs em `src/security.py` (sob *Spotlighting* `<log_nao_confiavel>` e playbooks restritos a `ALLOWED_PLAYBOOKS`). No padrão `LLM_MODE=deterministic`, nenhuma chamada a modelo generativo é executada.
 - **Conformidade Contratual (Itens 9.4 e 13.1 do Edital):**
-  - Para a submissão final e demonstração pública avaliada pela Banca, a variável `GEMINI_API_KEY` utilizada em produção deve corresponder a **chave/tier comercial pago compatível** com os itens **9.4** e **13.1** do Edital (cujos Termos de Serviço permitam uso comercial e cessão/licenciamento dos resultados à GLINA sem retenção para treinamento).
+  - Para a submissão final e demonstração pública avaliada pela Banca, a variável `GEMINI_API_KEY` configurada em produção deve pertencer a **chave/tier comercial pago compatível** com os itens **9.4** e **13.1** do Edital (cujos Termos de Serviço permitam uso comercial e cessão/licenciamento dos resultados à GLINA sem restrições).
 
 ---
 
 ## Licença e Propriedade Intelectual (Itens 13.1, 13.1-A e 13.8)
 
-O código-fonte deste repositório é publicado sob a licença **MIT** ([LICENSE](LICENSE)) para viabilizar o acesso público e a auditoria técnica previstos no item **9.2-A** do Edital, **observada a cessão exclusiva prevista no item 13.1 do Edital nº 01/2026 - Hacklab Glina caso a equipe figure entre as 3 (três) primeiras colocadas (item 12.1)** — hipótese em que todos os direitos patrimoniais de autor, direitos sobre programa de computador e demais direitos de propriedade intelectual relativos à Solução são cedidos de forma total, definitiva, irrevogável, irretratável, exclusiva e universal à GLINA BRASIL LTDA. e às sociedades de seu grupo econômico (sujeita ainda às restrições do item 13.8 quanto à divulgação/privatização ou transferência do repositório). Para equipes não premiadas entre as 3 primeiras colocações, aplica-se a licença não exclusiva à GLINA prevista no item **13.1-A** do Edital.
+O código-fonte deste repositório é publicado sob a licença **MIT** ([LICENSE](LICENSE)) para viabilizar o acesso público e a auditoria técnica previstos no item **9.2-A** do Edital nº 01/2026 - Hacklab Glina, **sujeito integralmente ao regime de Propriedade Intelectual do Edital**:
+
+- **Premiação no Top 3 (Itens 12.1, 13.1 e 13.8):** Caso a equipe figure entre as **3 (três) primeiras colocadas**, todos os direitos patrimoniais de autor, direitos sobre programa de computador e demais direitos de propriedade intelectual relativos à Solução são cedidos e transferidos de forma total, definitiva, irrevogável, irretratável, exclusiva e universal à **GLINA BRASIL LTDA.** e às sociedades de seu grupo econômico (item **13.1**), aplicando-se integralmente as obrigações de confidencialidade, vedação de divulgação sem autorização prévia e eventual privatização ou transferência do repositório quando solicitada pela GLINA (item **13.8**).
+- **Equipes Não Premiadas (Item 13.1-A):** Para equipes fora das 3 primeiras colocações, aplica-se a licença não exclusiva, gratuita, mundial, irrevogável e por prazo indeterminado à GLINA prevista no item **13.1-A** do Edital, mantendo os autores a titularidade patrimonial sobre a Solução.
