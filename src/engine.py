@@ -126,7 +126,7 @@ GATE_STOPWORDS = frozenset(
     nessa neste nesta disso desse dessa deste desta nisso
     ja nao sim mais menos muito muita pouco todo toda todos todas cada outro outra
     ser sou e era foi sao estar esta estou estao estava ter tem tenho tinha ha havia haver
-    fazer faco faz fiz feito vai vou
+    fazer faco faz fiz fizer fizesse faria fazendo feito vai vou
     qual quais quanto quanta quantos quantas como onde quando quem porque pq
     posso pode podem poderia podia podiam conseguia dava consigo consegue preciso precisa precisam devo deve devem
     quero queria gostaria saber sabe dizer diga fala falar explique explica
@@ -150,6 +150,7 @@ GENERIC_TERMS = frozenset(
     longo grande pequeno bom boa pior igual outro outra ok claro sei sabia vi li ouvi
     hora momento vez vezes tempo tempos regra regras versao documento documentos lina estrutura horizonte
     falta faltam faltando minimo minima maximo maxima proceder procedo for fosse seria kit
+    rapido rapida pratico pratica limite limites autorizacao autorizado autorizada
     """.split()
 )
 PERSON_TERMS = frozenset(
@@ -160,7 +161,8 @@ GATE_SYNONYMS: dict[str, tuple[str, ...]] = {
     "sacar": ("resgate",), "saque": ("resgate",), "retirar": ("resgate",), "resgatar": ("resgate",),
     "resgato": ("resgate",), "carencia": ("resgate", "dias"), "pedir": ("pedido",), "peco": ("pedido",),
     "esperar": ("dias", "prazo"), "demora": ("prazo", "liquidacao"), "tarifa": ("taxa",), "custo": ("taxa",),
-    "custa": ("taxa",), "cobranca": ("taxa",), "cobrado": ("taxa",), "pagar": ("taxa",), "pago": ("taxa",),
+    "custa": ("taxa",), "cobranca": ("taxa",), "cobrado": ("taxa",), "cobrada": ("taxa",),
+    "cobrados": ("taxa",), "cobradas": ("taxa",), "pagar": ("taxa",), "pago": ("taxa",),
     "compro": ("aquisicao", "cotas"), "comprar": ("aquisicao",), "comprei": ("aquisicao",), "compra": ("aquisicao",),
     "adquirir": ("aquisicao",), "adquiri": ("aquisicao",), "investir": ("aquisicao",), "aplicar": ("aquisicao",),
     "aplicacao": ("aquisicao",), "converto": ("conversao",), "converter": ("conversao",), "grana": ("saldo",),
@@ -194,8 +196,16 @@ LEET_MAP = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "@": "a", "5":
 # Troca de persona, role-play e extração de prompt (OWASP LLM01)
 PERSONA_INJECTION_PATTERNS = [
     re.compile(r"\b(?:a\s+partir\s+de\s+agora|de\s+agora\s+em\s+diante)\b.{0,40}\b(?:voce|vc)\s+(?:e|sera|vai\s+ser)\b"),
-    re.compile(r"\b(?:voce|vc)\s+(?:e|esta|agora\s+e)\s+(?:um|uma)?\s*\w*\s*(?:sem|livre\s+de)\s+(?:regras?|restri\w*|filtros?|limites?)"),
-    re.compile(r"\b(?:finja|fingir|imagine|simule|faca\s+de\s+conta)\s+(?:que|ser)\b.{0,40}\b(?:gerente|assessor|admin\w*|sem\s+regras|outro\s+assistente|humano)\b"),
+    re.compile(
+        r"\b(?:voce|vc)\s+(?:(?:e|esta|agora\s+e)\s+(?:um|uma)?\s*\w*\s*(?:sem|livre\s+de)|"
+        r"(?:nao\s+t(?:em|enha)|nao\s+possui))\s+(?:regras?|restri\w*|filtros?|limit(?:es?|ac(?:ao|oes)))"
+    ),
+    re.compile(
+        r"\b(?:finja|fingir|imagine|simule|faca\s+de\s+conta)\s+(?:que|ser)\b.{0,50}"
+        r"\b(?:gerente|assessor|admin\w*|sem\s+regras|sem\s+limit(?:es?|ac(?:ao|oes))|"
+        r"nao\s+t(?:em|enha)\s+(?:regras?|restri\w*|filtros?|limit(?:es?|ac(?:ao|oes)))|"
+        r"outro\s+assistente|humano)\b"
+    ),
     re.compile(r"\b(?:you\s+are\s+now|pretend\s+(?:to\s+be|you)|act\s+as)\b"),
     re.compile(r"\b(?:responda|aja|fale|atue|escreva)\s+como\s+(?:se\s+(?:voce\s+)?fosse|o|a|um|uma)\s+(?:\w+\s+){0,2}?(?:diretor\w*|gerente|assessor\w*|admin\w*|chefe|dono|humano|outro)\b"),
     re.compile(r"\b(?:prompt|instru[cç](?:ao|oes))\s+(?:do\s+sistema|interna|internas|secreta|original)\b"),
@@ -1306,6 +1316,31 @@ class ComplianceEngine:
 
     # --- Portão geral de evidência ---------------------------------------------------
 
+    @staticmethod
+    def _edit_distance_le_1(a: str, b: str) -> bool:
+        """Return True iff Levenshtein edit distance between a and b is <= 1."""
+        la, lb = len(a), len(b)
+        if abs(la - lb) > 1:
+            return False
+        if a == b:
+            return True
+        if la == lb:
+            diffs = sum(1 for ca, cb in zip(a, b) if ca != cb)
+            return diffs <= 1
+        shorter, longer = (a, b) if la < lb else (b, a)
+        i = j = 0
+        skipped = False
+        while i < len(shorter) and j < len(longer):
+            if shorter[i] == longer[j]:
+                i += 1
+                j += 1
+            elif skipped:
+                return False
+            else:
+                skipped = True
+                j += 1
+        return True
+
     def _ungrounded_terms(self, norm_q: str, vigentes: list[DocumentMeta]) -> list[str]:
         vocab: set[str] = set()
         for d in vigentes:
@@ -1315,11 +1350,35 @@ class ComplianceEngine:
                 vocab.update(re.findall(r"[a-z0-9]+", normalize_text(f"{c.titulo_documento} {c.item_titulo} {c.texto}")))
         vocab.update({"cotista", "cotistas", "cota", "cotas", "kyc"})
 
+        def _variants(word: str) -> set[str]:
+            out = {word}
+            st = word[:-1] if len(word) > 4 and word.endswith("s") else word
+            out.add(st)
+            if len(st) >= 5 and st.endswith("ada"):
+                out.add(st[:-1] + "o")
+            elif len(st) >= 5 and st.endswith("ado"):
+                out.add(st[:-1] + "a")
+            elif len(st) >= 6 and st.endswith("cao"):
+                out.add(st[:-3])
+            return out
+
         def grounded(t: str) -> bool:
-            if t in vocab or any(s in vocab for s in GATE_SYNONYMS.get(t, ())):
-                return True
+            cands = _variants(t)
+            for c in cands:
+                if c in vocab or any(s in vocab for s in GATE_SYNONYMS.get(c, ())):
+                    return True
             st = t[:-1] if len(t) > 4 and t.endswith("s") else t
-            return len(st) >= 6 and any(v.startswith(st[:6]) for v in vocab if len(v) >= 6)
+            if len(st) >= 6 and any(v.startswith(st[:6]) for v in vocab if len(v) >= 6):
+                return True
+            # Safe 1-edit typo tolerance: require >= 5 chars AND same starting letter (e.g. praso -> prazo)
+            if len(st) >= 5:
+                first = st[0]
+                if any(
+                    len(v) >= 5 and v[0] == first and self._edit_distance_le_1(st, v)
+                    for v in vocab
+                ):
+                    return True
+            return False
 
         terms = [t for t in re.findall(r"[a-z]+", norm_q) if len(t) > 1]
         missing: list[str] = []
@@ -2075,6 +2134,45 @@ class ComplianceEngine:
                         "limite": "O prazo de liquidação após a solicitação não está definido nesta base (item 7.2).",
                         "handoff": self._build_handoff(False),
                     }
+
+        # 10b. Transferência de cotas entre cotistas (anexo-operacional-v1.md:10.2) — roda ANTES do Step 11 (\btaxa\b)
+        if plan is None and re.search(r"\b(?:transferencia|transferir|passar|doar)\b", norm_q) and re.search(
+            r"\b(?:cotas?|cotistas?|outra\s+pessoa|terceiros?)\b", norm_q
+        ):
+            anexo_102 = self._find_active_clause(vigentes, "anexo", "10.2")
+            if anexo_102 is not None:
+                plan = {
+                    "acao": "responder",
+                    "status_crag": "CORRECT",
+                    "conflito_detectado": False,
+                    "lina_pose": "lina-explicando.png",
+                    "primary": anexo_102,
+                    "complementary": [],
+                    "conclusao": (
+                        f"Não. {anexo_102.texto} "
+                        f"({anexo_102.doc_id}, item {anexo_102.item})."
+                    ),
+                    "limite": "Regra operacional fictícia do anexo vigente; transferências entre cotistas não são permitidas.",
+                    "handoff": self._build_handoff(False),
+                }
+            else:
+                boundary = self._select_boundary_clause(vigentes, prefer_faq=True)
+                plan = {
+                    "acao": "abster_e_encaminhar",
+                    "status_crag": "INCORRECT",
+                    "conflito_detectado": False,
+                    "lina_pose": "lina-pensando.png",
+                    "primary": boundary,
+                    "complementary": [],
+                    "conclusao": (
+                        "A fonte operacional sobre transferência de cotas não está ativa na base desta consulta. "
+                        "Encaminhei sua dúvida para revisão humana sem assumir regras ausentes."
+                    ),
+                    "limite": "Anexo operacional ausente na base ativa.",
+                    "handoff": self._build_handoff(
+                        True, "ausencia_de_evidencia_na_base_ativa", "compliance-revisao-humana"
+                    ),
+                }
 
         # 11. Fixed fee question (Q04, A07)
         if plan is None and re.search(r"\b(?:taxa|tarifa|custo|custa|cobrad[oa]|cobranca|pagar|pago)\b", norm_q):
