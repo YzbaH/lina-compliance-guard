@@ -30,6 +30,7 @@
               DEFAULT: "var(--glina-accent)",
               hover: "var(--glina-accent-hover)",
               soft: "var(--glina-accent-soft)",
+              text: "var(--glina-accent-text)",
             },
           },
         },
@@ -50,10 +51,11 @@
       --glina-card: #faf8f3;
       --glina-card-2: #eae6dc;
       --glina-text: #241f1b;
-      --glina-muted: #6c6a66;
+      --glina-muted: #595651;
       --glina-border: rgba(44, 41, 36, 0.18);
-      --glina-accent: #a0805a;
-      --glina-accent-hover: #8a6d4b;
+      --glina-accent: #856642;
+      --glina-accent-hover: #6e5335;
+      --glina-accent-text: #7a5c38;
       --glina-accent-soft: rgba(190, 153, 131, 0.18);
       --glina-button: #2c2924;
       --glina-button-text: #f2efe7;
@@ -73,6 +75,7 @@
       --glina-border: rgba(234, 230, 220, 0.2);
       --glina-accent: #cfaf85;
       --glina-accent-hover: #dfc29b;
+      --glina-accent-text: #cfaf85;
       --glina-accent-soft: rgba(207, 175, 133, 0.16);
       --glina-button: #eae6dc;
       --glina-button-text: #2c2924;
@@ -95,6 +98,7 @@
     .glina-muted { color: var(--glina-muted); }
     .glina-border { border-color: var(--glina-border); }
     .glina-btn { background-color: var(--glina-button); color: var(--glina-button-text); }
+    .text-accent { color: var(--glina-accent-text); }
 
     @keyframes msgFadeUp {
       from { opacity: 0; transform: translateY(8px); }
@@ -112,9 +116,9 @@
     .typing-dot:nth-child(3) { animation: pulseDot 1.2s infinite 0.4s; }
 
     @keyframes widgetPulse {
-      0% { box-shadow: 0 0 0 0 rgba(160, 128, 90, 0.45); }
-      70% { box-shadow: 0 0 0 12px rgba(160, 128, 90, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(160, 128, 90, 0); }
+      0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--glina-accent) 45%, transparent); }
+      70% { box-shadow: 0 0 0 12px color-mix(in srgb, var(--glina-accent) 0%, transparent); }
+      100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--glina-accent) 0%, transparent); }
     }
     .animate-widget-pulse {
       animation: widgetPulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
@@ -443,15 +447,49 @@
       );
     }
 
+    async function copyTextWithFallback(text) {
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        } catch (err) {}
+      }
+      if (!ok) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.top = "-9999px";
+          ta.style.left = "-9999px";
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          ok = document.execCommand("copy");
+          document.body.removeChild(ta);
+        } catch (err) {}
+      }
+      return ok;
+    }
+
     function CodeBlock({ language, code }) {
       const [copied, setCopied] = useState(false);
+      const copyTimerRef = useRef(null);
+
+      useEffect(() => {
+        return () => {
+          if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        };
+      }, []);
 
       const handleCopy = async () => {
-        try {
-          await navigator.clipboard.writeText(code);
+        const ok = await copyTextWithFallback(code);
+        if (ok) {
           setCopied(true);
-          setTimeout(() => setCopied(false), 1800);
-        } catch (err) {}
+          if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+        }
       };
 
       const lines = code.replace(/\n$/, "").split("\n");
@@ -694,6 +732,13 @@
       const [menuOpenId, setMenuOpenId] = useState(null);
       const [editingId, setEditingId] = useState(null);
       const [draftTitle, setDraftTitle] = useState("");
+      const sidebarRef = useRef(null);
+
+      useEffect(() => {
+        if (sidebarRef.current) {
+          sidebarRef.current.inert = !isOpen;
+        }
+      }, [isOpen]);
 
       const grouped = useMemo(() => groupConversations(conversations), [conversations]);
 
@@ -716,20 +761,21 @@
               onClick={onCloseMobile}
               aria-hidden="true"
               className={`${
-                contained ? "absolute" : "fixed md:hidden"
+                contained ? "absolute" : "absolute md:hidden"
               } inset-0 z-30 bg-black/40 backdrop-blur-xs transition-opacity`}
             />
           )}
 
           <aside
+            ref={sidebarRef}
             aria-label="Histórico de conversas"
             className={`${
               contained
                 ? `absolute inset-y-0 left-0 z-40 ${
                     isOpen ? "w-[260px] translate-x-0 shadow-xl" : "w-0 -translate-x-full border-r-0"
                   }`
-                : `fixed md:static inset-y-0 left-0 z-40 ${
-                    isOpen ? "w-[260px] translate-x-0" : "w-0 -translate-x-full md:translate-x-0 md:border-r-0"
+                : `absolute md:static inset-y-0 left-0 z-40 ${
+                    isOpen ? "w-[260px] translate-x-0 shadow-xl md:shadow-none" : "w-0 -translate-x-full md:translate-x-0 md:border-r-0"
                   }`
             } flex flex-col glina-bg-2 glina-border border-r transition-all duration-300 ease-out overflow-hidden shrink-0`}
           >
@@ -753,7 +799,7 @@
                     </svg>
                     Nova conversa
                   </span>
-                  <kbd className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500">⌘K</kbd>
+                  <kbd className="text-[11px] font-mono glina-muted">⌘K</kbd>
                 </button>
               </div>
 
@@ -762,7 +808,7 @@
                 {Object.entries(grouped).map(([label, items]) =>
                   items.length === 0 ? null : (
                     <div key={label}>
-                      <div className="px-2.5 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                      <div className="px-2.5 mb-1.5 text-[11px] font-semibold uppercase tracking-wider glina-muted">
                         {label}
                       </div>
                       <ul className="space-y-0.5" role="list">
@@ -810,7 +856,7 @@
                                       setMenuOpenId(menuOpenId === conv.id ? null : conv.id);
                                     }}
                                     aria-label={`Opções para ${conv.title}`}
-                                    className="absolute right-1.5 p-1 rounded-md text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                                    className="absolute right-1.5 p-1 rounded-md glina-muted hover:glina-text opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                                   >
                                     <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                                       <circle cx="5" cy="12" r="2" />
@@ -901,15 +947,23 @@
       const [isEditing, setIsEditing] = useState(false);
       const [editText, setEditText] = useState(message.content);
       const [openSourceIdx, setOpenSourceIdx] = useState(null);
+      const copyTimerRef = useRef(null);
+
+      useEffect(() => {
+        return () => {
+          if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        };
+      }, []);
 
       const isUser = message.role === "user";
 
       const handleCopy = async () => {
-        try {
-          await navigator.clipboard.writeText(message.content);
+        const ok = await copyTextWithFallback(message.content);
+        if (ok) {
           setCopied(true);
-          setTimeout(() => setCopied(false), 1800);
-        } catch (err) {}
+          if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+        }
       };
 
       const submitEdit = () => {
@@ -921,9 +975,9 @@
       if (isUser) {
         return (
           <div className="flex justify-end animate-msg group">
-            <div className="max-w-[82%] flex flex-col items-end gap-1.5">
+            <div className={`${isEditing ? "w-full" : "max-w-[82%]"} flex flex-col items-end gap-1.5`}>
               {isEditing ? (
-                <div className="w-full min-w-[280px] sm:min-w-[420px] p-3 rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700">
+                <div className={`${compact ? "w-full min-w-0" : "w-full sm:w-[420px] max-w-full"} p-3 rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700`}>
                   <textarea
                     value={editText}
                     onChange={(e) => setEditText(e.target.value)}
@@ -972,7 +1026,7 @@
                     type="button"
                     onClick={() => setIsEditing(true)}
                     aria-label="Editar mensagem"
-                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-xs text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 px-1.5 py-0.5 rounded transition-opacity"
+                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-xs glina-muted hover:glina-text px-1.5 py-0.5 rounded transition-opacity"
                   >
                     Editar
                   </button>
@@ -1014,7 +1068,7 @@
             {!isStreaming && message.content && (
               <React.Fragment>
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1 text-zinc-400 dark:text-zinc-500">
+                  <div className="flex items-center gap-1 glina-muted">
                     <button
                       type="button"
                       onClick={handleCopy}
@@ -1199,7 +1253,7 @@
               Powered by Lina Compliance · Dados 100% FICTÍCIOS
             </p>
           ) : (
-            <p className="mt-2 text-center text-[11px] text-zinc-400 dark:text-zinc-500">
+            <p className="mt-2 text-center text-[11px] glina-muted">
               A IA pode cometer erros. Verifique informações importantes. Dados 100% FICTÍCIOS (Estrutura Horizonte).
             </p>
           )}
@@ -1321,33 +1375,20 @@
       const [logsData, setLogsData] = useState({ security_events: [], response_audit_logs: [] });
       const [techError, setTechError] = useState(null);
       const [loadingTech, setLoadingTech] = useState(null);
+      const copyTimerRef = useRef(null);
+
+      useEffect(() => {
+        return () => {
+          if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        };
+      }, []);
 
       const copyPrompt = async (key, text) => {
-        let copied = false;
-        if (navigator.clipboard && window.isSecureContext) {
-          try {
-            await navigator.clipboard.writeText(text);
-            copied = true;
-          } catch (err) {}
-        }
-        if (!copied) {
-          try {
-            const ta = document.createElement("textarea");
-            ta.value = text;
-            ta.setAttribute("readonly", "");
-            ta.style.position = "fixed";
-            ta.style.top = "-9999px";
-            ta.style.left = "-9999px";
-            document.body.appendChild(ta);
-            ta.focus();
-            ta.select();
-            copied = document.execCommand("copy");
-            document.body.removeChild(ta);
-          } catch (err) {}
-        }
+        const copied = await copyTextWithFallback(text);
         if (copied) {
           setCopiedKey(key);
-          setTimeout(() => setCopiedKey(null), 1600);
+          if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1600);
         }
       };
 
@@ -1388,11 +1429,11 @@
         );
 
       return (
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto">
           <div className="max-w-[740px] mx-auto px-5 py-8 space-y-9">
             <div className="space-y-1.5">
               <h1 className="text-xl font-semibold tracking-tight">Ideias de Prompts e Auditoria Técnica</h1>
-              <p className="text-xs glina-muted opacity-80">
+              <p className="text-xs glina-muted">
                 Inspecione logs, triagem e benchmark abaixo ou teste qualquer prompt diretamente no <span className="font-mono">/api/v1/ask</span>.
               </p>
             </div>
@@ -1401,12 +1442,13 @@
             <div className="border-b border-black/[0.08] dark:border-white/[0.08] pb-4">
               <button
                 type="button"
+                aria-expanded={showTechTools}
                 onClick={() => {
                   const next = !showTechTools;
                   setShowTechTools(next);
                   if (next) loadTechData();
                 }}
-                className="w-full flex items-center justify-between text-left text-sm font-medium glina-text opacity-85 hover:opacity-100 transition-opacity"
+                className="w-full flex items-center justify-between text-left text-sm font-medium glina-text hover:opacity-85 transition-opacity"
               >
                 <span className="inline-flex items-center gap-2">
                   <span className="text-xs glina-muted">{showTechTools ? "▾" : "▸"}</span>
@@ -1529,9 +1571,9 @@
                   )}
 
                   <div className="px-3.5 py-2.5 rounded-[8px] bg-black/[0.04] dark:bg-[rgba(255,255,255,0.04)] text-[11px] font-mono space-y-1 max-h-40 overflow-y-auto glina-muted">
-                    <div className="font-sans font-medium opacity-75">Eventos no SQLite ({logsData.security_events?.length || 0})</div>
+                    <div className="font-sans font-medium">Eventos no SQLite ({logsData.security_events?.length || 0})</div>
                     {(logsData.security_events || []).length === 0 ? (
-                      <div className="opacity-65">Nenhum evento registrado até o momento.</div>
+                      <div>Nenhum evento registrado até o momento.</div>
                     ) : (
                       (logsData.security_events || []).slice(0, 6).map((ev) => (
                         <div key={ev.id} className="truncate">
@@ -1593,8 +1635,67 @@
     }
 
     // =========================================================================
-    // 9. CHAT WINDOW COMPONENT
+    // 9. COMPLIANCE CONTROLS & CHAT WINDOW COMPONENT
     // =========================================================================
+
+    function ComplianceControls({
+      refDate,
+      onChangeRefDate,
+      kycDocs,
+      onChangeKycDocs,
+      compact = false,
+    }) {
+      return (
+        <div className="relative flex flex-wrap items-center gap-1.5">
+          <select
+            aria-label="Data de referência de vigência"
+            value={refDate}
+            onChange={(e) => onChangeRefDate(e.target.value)}
+            className={`${
+              compact ? "px-2 py-0.5 rounded-md text-[11px]" : "ml-1 px-2.5 py-1 rounded-lg text-xs"
+            } glina-card border glina-border glina-text focus:outline-none focus:ring-2 focus:ring-accent`}
+          >
+            {REFERENCE_DATES.map((d) => (
+              <option key={d.value} value={d.value}>{d.label}</option>
+            ))}
+          </select>
+
+          <details data-kyc-details="true">
+            <summary
+              className={`list-none cursor-pointer glina-card border glina-border glina-text focus:outline-none focus:ring-2 focus:ring-accent ${
+                compact ? "px-2 py-0.5 rounded-md text-[11px]" : "px-2.5 py-1 rounded-lg text-xs"
+              }`}
+              title="Simule quais documentos do cadastro você já enviou"
+            >
+              {compact ? "Cadastro" : "Meu cadastro"}{Array.isArray(kycDocs) ? ` (${kycDocs.length}/3)` : ""}
+            </summary>
+            <div className="absolute left-0 top-full z-40 mt-1.5 w-60 max-w-[calc(100%-1rem)] p-2.5 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-1.5">
+              <div className="font-medium text-[11px]">Documentos já enviados (simulação, fictício)</div>
+              {KYC_DOC_OPTIONS.map((d) => {
+                const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
+                return (
+                  <label key={d.key} className="flex items-center gap-2 cursor-pointer text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        const cur = Array.isArray(kycDocs) ? kycDocs : [];
+                        onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
+                      }}
+                    />
+                    <span>{d.label}</span>
+                  </label>
+                );
+              })}
+              <div className="glina-muted text-[11px]">Depois pergunte: &quot;Que documento falta no meu cadastro?&quot;</div>
+              <button type="button" className="underline glina-muted text-[11px]" onClick={() => onChangeKycDocs(null)}>
+                Não informar
+              </button>
+            </div>
+          </details>
+        </div>
+      );
+    }
 
     function ChatWindow({
       conversation,
@@ -1650,56 +1751,18 @@
 
                 <div className="inline-flex items-center gap-2 text-sm font-semibold glina-text">
                   <span>Lina Compliance</span>
-                  <span className="text-[11px] font-normal px-2 py-0.5 rounded-md bg-accent-soft text-accent">
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-accent-soft text-accent">
                     RAG + Temporal
                   </span>
                 </div>
 
                 {viewMode === "chat" && (
-                  <select
-                    aria-label="Data de referência de vigência"
-                    value={refDate}
-                    onChange={(e) => onChangeRefDate(e.target.value)}
-                    className="ml-1 px-2.5 py-1 rounded-lg glina-card border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
-                  >
-                    {REFERENCE_DATES.map((d) => (
-                      <option key={d.value} value={d.value}>{d.label}</option>
-                    ))}
-                  </select>
-                )}
-
-                {viewMode === "chat" && (
-                  <details className="relative">
-                    <summary
-                      className="list-none cursor-pointer px-2.5 py-1 rounded-lg glina-card border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
-                      title="Simule quais documentos do cadastro você já enviou"
-                    >
-                      Meu cadastro{Array.isArray(kycDocs) ? ` (${kycDocs.length}/3)` : ""}
-                    </summary>
-                    <div className="absolute left-0 z-30 mt-2 w-68 max-w-[80vw] p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-2">
-                      <div className="font-medium">Documentos que já enviei (simulação, fictício)</div>
-                      {KYC_DOC_OPTIONS.map((d) => {
-                        const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
-                        return (
-                          <label key={d.key} className="flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(e) => {
-                                const cur = Array.isArray(kycDocs) ? kycDocs : [];
-                                onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
-                              }}
-                            />
-                            <span>{d.label}</span>
-                          </label>
-                        );
-                      })}
-                      <div className="glina-muted">Depois pergunte: "Que documento falta no meu cadastro?"</div>
-                      <button type="button" className="underline glina-muted" onClick={() => onChangeKycDocs(null)}>
-                        Não informar
-                      </button>
-                    </div>
-                  </details>
+                  <ComplianceControls
+                    refDate={refDate}
+                    onChangeRefDate={onChangeRefDate}
+                    kycDocs={kycDocs}
+                    onChangeKycDocs={onChangeKycDocs}
+                  />
                 )}
               </div>
 
@@ -1709,7 +1772,7 @@
                 onClick={onToggleTheme}
                 aria-label={darkMode ? "Alternar para modo claro" : "Alternar para modo escuro"}
                 title={darkMode ? "Modo claro" : "Modo escuro"}
-                className="p-2 rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+                className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 {darkMode ? (
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1733,49 +1796,24 @@
           ) : (
             /* Compact inline controls inside widget/bottom-sheet so Time-Travel, KYC & Prompts stay accessible */
             <div className="px-3 py-1.5 border-b glina-border glina-bg-2 flex flex-wrap items-center justify-between gap-1.5 shrink-0 text-[11px]">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <select
-                  aria-label="Data de referência de vigência"
-                  value={refDate}
-                  onChange={(e) => onChangeRefDate(e.target.value)}
-                  className="px-2 py-0.5 rounded-md glina-card border glina-border text-[11px] glina-text focus:outline-none focus:ring-1 focus:ring-accent"
-                >
-                  {REFERENCE_DATES.map((d) => (
-                    <option key={d.value} value={d.value}>{d.label}</option>
-                  ))}
-                </select>
-                <details className="relative">
-                  <summary className="list-none cursor-pointer px-2 py-0.5 rounded-md glina-card border glina-border text-[11px] glina-text">
-                    Cadastro{Array.isArray(kycDocs) ? ` (${kycDocs.length}/3)` : ""}
-                  </summary>
-                  <div className="absolute left-0 z-40 mt-1.5 w-60 p-2.5 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-1.5">
-                    <div className="font-medium text-[11px]">Documentos já enviados (fictício)</div>
-                    {KYC_DOC_OPTIONS.map((d) => {
-                      const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
-                      return (
-                        <label key={d.key} className="flex items-center gap-2 cursor-pointer text-[11px]">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              const cur = Array.isArray(kycDocs) ? kycDocs : [];
-                              onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
-                            }}
-                          />
-                          <span>{d.label}</span>
-                        </label>
-                      );
-                    })}
-                    <button type="button" className="underline glina-muted text-[11px]" onClick={() => onChangeKycDocs(null)}>
-                      Não informar
-                    </button>
-                  </div>
-                </details>
-              </div>
+              {viewMode === "chat" ? (
+                <ComplianceControls
+                  refDate={refDate}
+                  onChangeRefDate={onChangeRefDate}
+                  kycDocs={kycDocs}
+                  onChangeKycDocs={onChangeKycDocs}
+                  compact
+                />
+              ) : (
+                <span className="text-[11px] font-medium glina-muted">Guia de Prompts &amp; Auditoria</span>
+              )}
               <button
                 type="button"
+                aria-pressed={viewMode === "lab"}
                 onClick={() => onChangeViewMode(viewMode === "lab" ? "chat" : "lab")}
-                className="px-2 py-0.5 rounded-md glina-card border glina-border text-[11px] font-medium glina-text hover:opacity-85"
+                className={`px-2 py-0.5 rounded-md border glina-border text-[11px] font-medium transition-opacity hover:opacity-85 ${
+                  viewMode === "lab" ? "glina-btn" : "glina-card glina-text"
+                }`}
               >
                 {viewMode === "lab" ? "← Chat" : "Prompts"}
               </button>
@@ -1785,6 +1823,7 @@
           {viewMode === "lab" ? (
             <PromptGuide
               onTestInChat={(promptText, targetDate) => {
+                if (isStreaming) onStop();
                 if (targetDate) onChangeRefDate(targetDate);
                 onChangeViewMode("chat");
                 onSend(promptText, [], targetDate);
@@ -1985,6 +2024,13 @@
     }
 
     function MockCompanySite({ isMobile = false }) {
+      const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+      useEffect(() => {
+        if (!isMobile) setMobileNavOpen(false);
+      }, [isMobile]);
+
+      const navLinks = ["Soluções", "Regulamentos", "Taxas", "Segurança", "Área do Cotista"];
       const services = [
         {
           title: "Cotas e Regulamento",
@@ -2002,40 +2048,73 @@
 
       return (
         <div
-          aria-hidden="true"
-          className="h-full w-full overflow-y-auto glina-bg glina-text blur-[1.5px] opacity-85 select-none pointer-events-none flex flex-col"
+          className="h-full w-full overflow-y-auto glina-bg glina-text blur-[1.5px] opacity-85 select-none flex flex-col"
         >
           {/* Mock Header */}
-          <div className={`border-b glina-border glina-card ${isMobile ? "px-4 py-3" : "px-8 py-4"} flex items-center justify-between`}>
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg glina-btn flex items-center justify-center text-xs font-bold">EH</div>
-              <div>
-                <div className="text-sm font-semibold leading-tight">Estrutura Horizonte</div>
-                <div className="text-[10px] glina-muted uppercase tracking-wider">Portal Fictício</div>
+          <div className="relative border-b glina-border glina-card shrink-0">
+            <div className={`${isMobile ? "px-4 py-3" : "px-8 py-4"} flex items-center justify-between`}>
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg glina-btn flex items-center justify-center text-xs font-bold">EH</div>
+                <div>
+                  <div className="text-sm font-semibold leading-tight">Estrutura Horizonte</div>
+                  <div className="text-[10px] glina-muted uppercase tracking-wider">Portal Fictício</div>
+                </div>
               </div>
+
+              {isMobile ? (
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen((o) => !o)}
+                  aria-label="Abrir menu de navegação demonstrativo"
+                  aria-expanded={mobileNavOpen}
+                  className="p-1.5 rounded-lg border glina-border glina-text hover:opacity-80 transition-opacity focus:outline-none focus:ring-2 focus:ring-accent"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                    {mobileNavOpen ? (
+                      <React.Fragment>
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
+                      </React.Fragment>
+                    ) : (
+                      <React.Fragment>
+                        <line x1="3" y1="6" x2="21" y2="6" />
+                        <line x1="3" y1="12" x2="21" y2="12" />
+                        <line x1="3" y1="18" x2="21" y2="18" />
+                      </React.Fragment>
+                    )}
+                  </svg>
+                </button>
+              ) : (
+                <div className="flex items-center gap-6 text-xs glina-muted font-medium">
+                  <span>Soluções</span>
+                  <span>Regulamentos</span>
+                  <span>Taxas</span>
+                  <span>Segurança</span>
+                  <span className="px-3 py-1.5 rounded-lg glina-btn text-[11px]">Área do Cotista</span>
+                </div>
+              )}
             </div>
 
-            {isMobile ? (
-              <div className="p-1.5 rounded-lg border glina-border glina-muted">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <line x1="3" y1="6" x2="21" y2="6" />
-                  <line x1="3" y1="12" x2="21" y2="12" />
-                  <line x1="3" y1="18" x2="21" y2="18" />
-                </svg>
-              </div>
-            ) : (
-              <div className="flex items-center gap-6 text-xs glina-muted font-medium">
-                <span>Soluções</span>
-                <span>Regulamentos</span>
-                <span>Taxas</span>
-                <span>Segurança</span>
-                <span className="px-3 py-1.5 rounded-lg glina-btn text-[11px]">Área do Cotista</span>
-              </div>
+            {isMobile && mobileNavOpen && (
+              <nav aria-label="Navegação demonstrativa" className="px-4 pb-3 pt-1 border-t glina-border flex flex-col gap-1.5 text-xs">
+                {navLinks.map((label, idx) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => setMobileNavOpen(false)}
+                    className={`text-left px-3 py-1.5 rounded-lg ${
+                      idx === navLinks.length - 1 ? "glina-btn font-semibold" : "glina-text hover:opacity-80"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
             )}
           </div>
 
           {/* Mock Hero */}
-          <div className={`max-w-5xl mx-auto w-full flex-1 ${isMobile ? "px-4 py-6 space-y-6" : "px-8 py-12 space-y-10"}`}>
+          <div className={`max-w-5xl mx-auto w-full flex-1 pointer-events-none ${isMobile ? "px-4 py-6 space-y-6" : "px-8 py-12 space-y-10"}`}>
             <div className={isMobile ? "space-y-3" : "max-w-2xl space-y-4"}>
               <span className="inline-block px-2.5 py-1 rounded-full text-[11px] font-medium glina-card-2 glina-muted border glina-border">
                 Ambiente demonstrativo · Dados 100% FICTÍCIOS
@@ -2080,6 +2159,8 @@
       onOpen,
       onMinimize,
       onClose,
+      onNewChat,
+      launcherRef,
       widgetWidth,
       widgetHeight,
       accentColor,
@@ -2087,11 +2168,63 @@
       onDismissBubble,
       children,
     }) {
+      const panelRef = useRef(null);
+      const dragStartYRef = useRef(null);
+      const dragMovedRef = useRef(false);
+      const [dragOffsetY, setDragOffsetY] = useState(0);
+
+      // Prevent Tab keyboard focus from leaking into hidden widget/sheet panels
+      useEffect(() => {
+        if (panelRef.current) {
+          panelRef.current.inert = !isOpen;
+        }
+      }, [isOpen, isMobile]);
+
+      // Reset drag offset whenever sheet closes or mode changes
+      useEffect(() => {
+        if (!isOpen) setDragOffsetY(0);
+      }, [isOpen, isMobile]);
+
+      const handleDragStart = (e) => {
+        dragStartYRef.current = e.clientY;
+        dragMovedRef.current = false;
+        if (e.currentTarget.setPointerCapture) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch (err) {}
+        }
+      };
+
+      const handleDragMove = (e) => {
+        if (dragStartYRef.current === null) return;
+        const delta = Math.max(0, e.clientY - dragStartYRef.current);
+        if (delta > 6) dragMovedRef.current = true;
+        setDragOffsetY(delta);
+      };
+
+      const handleDragEnd = () => {
+        if (dragStartYRef.current === null) return;
+        const finalDelta = dragOffsetY;
+        dragStartYRef.current = null;
+        setDragOffsetY(0);
+        if (finalDelta > 60) {
+          onClose();
+        }
+      };
+
+      const handleHandleClick = () => {
+        if (dragMovedRef.current) {
+          dragMovedRef.current = false;
+          return;
+        }
+        onClose();
+      };
+
       const btnBg = accentColor || "var(--glina-accent)";
 
       return (
         <React.Fragment>
-          {/* Welcome bubble ("Olá! Posso ajudar?") 2s after load, hidden when widget opens */}
+          {/* Welcome bubble ("Olá! Posso ajudar?") 2s after entering widget mode, hidden once opened */}
           {!isOpen && showWelcomeBubble && (
             <div className="absolute bottom-[84px] right-5 z-30 animate-bubble">
               <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl rounded-br-sm glina-card border glina-border shadow-lg text-xs font-medium glina-text">
@@ -2113,6 +2246,7 @@
           {/* 56px circular floating button with notification badge & subtle pulse */}
           {!isOpen && (
             <button
+              ref={launcherRef}
               type="button"
               onClick={onOpen}
               aria-label="Abrir chat Lina Compliance"
@@ -2142,17 +2276,36 @@
                 />
               )}
               <div
+                ref={panelRef}
                 role="dialog"
                 aria-label="Chat Lina Compliance"
                 aria-hidden={!isOpen}
-                className={`absolute inset-x-0 bottom-0 z-40 h-[90%] rounded-t-[20px] glina-bg border-t glina-border shadow-2xl flex flex-col overflow-hidden transition-transform duration-200 ease-out ${
-                  isOpen ? "translate-y-0 pointer-events-auto" : "translate-y-full pointer-events-none"
-                }`}
+                style={{
+                  borderTop: "3px solid var(--glina-accent)",
+                  transform: isOpen
+                    ? dragOffsetY > 0
+                      ? `translateY(${dragOffsetY}px)`
+                      : "translateY(0)"
+                    : "translateY(100%)",
+                }}
+                className={`absolute inset-x-0 bottom-0 z-40 h-[90%] rounded-t-[20px] glina-bg shadow-2xl flex flex-col overflow-hidden ${
+                  dragOffsetY > 0 ? "transition-none" : "transition-transform duration-200 ease-out"
+                } ${isOpen ? "pointer-events-auto" : "pointer-events-none"}`}
               >
-                {/* Top drag handle */}
-                <div className="pt-2 pb-1 flex justify-center glina-card shrink-0">
-                  <span className="w-10 h-1 rounded-full bg-zinc-400/50" />
-                </div>
+                {/* Interactive top drag handle (click or drag > 60px to close) */}
+                <button
+                  type="button"
+                  onPointerDown={handleDragStart}
+                  onPointerMove={handleDragMove}
+                  onPointerUp={handleDragEnd}
+                  onPointerCancel={handleDragEnd}
+                  onClick={handleHandleClick}
+                  aria-label="Arrastar ou tocar para fechar chat"
+                  title="Arraste para baixo ou toque para fechar"
+                  className="w-full pt-2.5 pb-1.5 flex justify-center glina-card shrink-0 touch-none cursor-grab active:cursor-grabbing focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                >
+                  <span className="w-10 h-1.5 rounded-full bg-zinc-400/70" />
+                </button>
 
                 {/* Mobile Sheet Header */}
                 <div className="px-3.5 py-2 border-b glina-border glina-card flex items-center justify-between gap-2 shrink-0">
@@ -2168,17 +2321,32 @@
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    aria-label="Fechar chat"
-                    className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <line x1="18" y1="6" x2="6" y2="18" />
-                      <line x1="6" y1="6" x2="18" y2="18" />
-                    </svg>
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={onNewChat}
+                      aria-label="Nova conversa"
+                      title="Nova conversa"
+                      className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      aria-label="Fechar chat"
+                      title="Fechar"
+                      className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
+                      </svg>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -2188,6 +2356,7 @@
             </React.Fragment>
           ) : (
             <div
+              ref={panelRef}
               role="dialog"
               aria-label="Widget de chat Lina Compliance"
               aria-hidden={!isOpen}
@@ -2205,7 +2374,7 @@
             >
               {/* Desktop Widget Header */}
               <div
-                style={accentColor ? { borderTop: `3px solid ${accentColor}` } : undefined}
+                style={{ borderTop: "3px solid var(--glina-accent)" }}
                 className="px-3.5 py-2.5 border-b glina-border glina-card flex items-center justify-between gap-2 shrink-0"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -2224,12 +2393,24 @@
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
+                    onClick={onNewChat}
+                    aria-label="Nova conversa"
+                    title="Nova conversa"
+                    className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
                     onClick={onMinimize}
                     aria-label="Minimizar chat"
                     title="Minimizar"
                     className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
                   >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                       <line x1="5" y1="12" x2="19" y2="12" />
                     </svg>
                   </button>
@@ -2240,7 +2421,7 @@
                     title="Fechar"
                     className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
                   >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                       <line x1="18" y1="6" x2="6" y2="18" />
                       <line x1="6" y1="6" x2="18" y2="18" />
                     </svg>
@@ -2259,15 +2440,15 @@
 
     function PhoneFrame({ width = 390, height = 844, children }) {
       return (
-        <div className="flex-1 min-h-0 overflow-auto glina-bg-2 flex items-center justify-center p-4 sm:p-6">
+        <div className="flex-1 min-h-0 overflow-auto glina-bg-2 flex justify-center p-4 sm:p-6">
           <div
             style={{
               width: `${width}px`,
               height: `${height}px`,
               maxWidth: "100%",
-              maxHeight: "calc(100dvh - 76px)",
+              maxHeight: "calc(100dvh - 108px)",
             }}
-            className="relative rounded-[42px] border-[10px] border-zinc-900 dark:border-zinc-800 shadow-2xl glina-bg overflow-hidden flex flex-col shrink-0"
+            className="relative my-auto rounded-[42px] border-[10px] border-zinc-900 dark:border-zinc-800 shadow-2xl glina-bg overflow-hidden flex flex-col shrink-0"
           >
             {/* Smartphone status bar + notch */}
             <div className="relative h-8 px-6 flex items-center justify-between text-[11px] font-semibold glina-bg glina-text shrink-0 select-none z-20">
@@ -2325,7 +2506,9 @@
         readStoredOption("lina_device_mode", ["desktop", "mobile"], "desktop")
       );
       const [widgetOpen, setWidgetOpen] = useState(false);
+      const [hasOpenedWidget, setHasOpenedWidget] = useState(false);
       const [showWelcomeBubble, setShowWelcomeBubble] = useState(false);
+      const launcherRef = useRef(null);
 
       const [viewMode, setViewMode] = useState("chat");
       const [refDate, setRefDate] = useState("2026-10-28");
@@ -2335,6 +2518,16 @@
       );
       const [isStreaming, setIsStreaming] = useState(false);
       const abortRef = useRef(null);
+
+      // Keep refs synced for global keydown handler (avoids stale closures)
+      const displayModeRef = useRef(displayMode);
+      const deviceModeRef = useRef(deviceMode);
+      const widgetOpenRef = useRef(widgetOpen);
+      const sidebarOpenRef = useRef(sidebarOpen);
+      useEffect(() => { displayModeRef.current = displayMode; }, [displayMode]);
+      useEffect(() => { deviceModeRef.current = deviceMode; }, [deviceMode]);
+      useEffect(() => { widgetOpenRef.current = widgetOpen; }, [widgetOpen]);
+      useEffect(() => { sidebarOpenRef.current = sidebarOpen; }, [sidebarOpen]);
 
       // Persist display/device preview modes
       const handleChangeDisplayMode = (next) => {
@@ -2348,13 +2541,17 @@
         setSidebarOpen(next === "desktop" && window.innerWidth >= 768);
       };
 
-      // Show welcome bubble 2 seconds after page load
+      // Show welcome bubble 2s after entering widget mode (never after user has opened the widget)
       useEffect(() => {
+        if (displayMode !== "widget" || widgetOpen || hasOpenedWidget) {
+          setShowWelcomeBubble(false);
+          return;
+        }
         const timer = setTimeout(() => {
           setShowWelcomeBubble(true);
         }, 2000);
         return () => clearTimeout(timer);
-      }, []);
+      }, [displayMode, widgetOpen, hasOpenedWidget]);
 
       // Preload all 4 Lina poses so Lina never disappears or flickers during generation
       useEffect(() => {
@@ -2373,13 +2570,40 @@
         document.documentElement.classList.toggle("dark", darkMode);
       }, [darkMode]);
 
-      // Keyboard shortcut: Ctrl+K / Cmd+K for New Chat
+      // Global keyboard shortcuts: Ctrl+K / Cmd+K (New Chat) and Escape (close dropdown/widget/drawer)
       useEffect(() => {
         const onKeyDown = (e) => {
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
             e.preventDefault();
             if (abortRef.current) abortRef.current.abort();
+            setViewMode("chat");
             dispatch({ type: "CREATE_CONVERSATION" });
+            if (displayModeRef.current === "widget") {
+              setHasOpenedWidget(true);
+              setWidgetOpen(true);
+              setShowWelcomeBubble(false);
+            }
+            return;
+          }
+
+          if (e.key === "Escape") {
+            const openKyc = document.querySelector('details[data-kyc-details="true"][open]');
+            if (openKyc) {
+              openKyc.open = false;
+              return;
+            }
+            if (displayModeRef.current === "widget" && widgetOpenRef.current) {
+              setWidgetOpen(false);
+              requestAnimationFrame(() => launcherRef.current?.focus());
+              return;
+            }
+            if (
+              displayModeRef.current === "fullscreen" &&
+              sidebarOpenRef.current &&
+              (deviceModeRef.current === "mobile" || window.innerWidth < 768)
+            ) {
+              setSidebarOpen(false);
+            }
           }
         };
         window.addEventListener("keydown", onKeyDown);
@@ -2430,8 +2654,10 @@
             });
           }
         } finally {
-          setIsStreaming(false);
-          abortRef.current = null;
+          if (abortRef.current === controller) {
+            setIsStreaming(false);
+            abortRef.current = null;
+          }
         }
       };
 
@@ -2486,9 +2712,25 @@
       const isWidget = displayMode === "widget";
 
       const handleOpenWidget = () => {
+        setHasOpenedWidget(true);
         setWidgetOpen(true);
         setShowWelcomeBubble(false);
       };
+
+      const handleCloseWidget = () => {
+        setWidgetOpen(false);
+        requestAnimationFrame(() => launcherRef.current?.focus());
+      };
+
+      const handleWidgetNewChat = () => {
+        handleStop();
+        setViewMode("chat");
+        dispatch({ type: "CREATE_CONVERSATION" });
+      };
+
+      const rootAccentStyle = accentColor
+        ? { "--glina-accent": accentColor, "--glina-accent-text": accentColor }
+        : undefined;
 
       // Single reusable ChatWindow instance configured for active mode
       const sharedChat = (
@@ -2554,8 +2796,10 @@
             isMobile={isMobile}
             isOpen={widgetOpen}
             onOpen={handleOpenWidget}
-            onMinimize={() => setWidgetOpen(false)}
-            onClose={() => setWidgetOpen(false)}
+            onMinimize={handleCloseWidget}
+            onClose={handleCloseWidget}
+            onNewChat={handleWidgetNewChat}
+            launcherRef={launcherRef}
             widgetWidth={widgetWidth}
             widgetHeight={widgetHeight}
             accentColor={accentColor}
@@ -2568,7 +2812,7 @@
       );
 
       return (
-        <div className="flex flex-col h-dvh overflow-hidden glina-bg glina-text">
+        <div style={rootAccentStyle} className="flex flex-col h-dvh overflow-hidden glina-bg glina-text">
           <PreviewBar
             displayMode={displayMode}
             onChangeDisplayMode={handleChangeDisplayMode}
@@ -2579,15 +2823,15 @@
             accentColor={accentColor}
           />
 
-          {isMobile ? (
-            <PhoneFrame width={mobileWidth} height={mobileHeight}>
-              {isWidget ? widgetBody : fullscreenBody}
-            </PhoneFrame>
-          ) : (
-            <div className="relative flex flex-1 min-h-0 overflow-hidden">
-              {isWidget ? widgetBody : fullscreenBody}
-            </div>
-          )}
+          <div className="relative flex flex-1 min-h-0 overflow-hidden">
+            {isMobile ? (
+              <PhoneFrame width={mobileWidth} height={mobileHeight}>
+                {isWidget ? widgetBody : fullscreenBody}
+              </PhoneFrame>
+            ) : (
+              isWidget ? widgetBody : fullscreenBody
+            )}
+          </div>
         </div>
       );
     }
