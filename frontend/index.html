@@ -1646,54 +1646,96 @@
       onChangeKycDocs,
       compact = false,
     }) {
-      return (
-        <div className="relative flex flex-wrap items-center gap-1.5">
-          <select
-            aria-label="Data de referência de vigência"
-            value={refDate}
-            onChange={(e) => onChangeRefDate(e.target.value)}
-            className={`${
-              compact ? "px-2 py-0.5 rounded-md text-[11px]" : "ml-1 px-2.5 py-1 rounded-lg text-xs"
-            } glina-card border glina-border glina-text focus:outline-none focus:ring-2 focus:ring-accent`}
-          >
-            {REFERENCE_DATES.map((d) => (
-              <option key={d.value} value={d.value}>{d.label}</option>
-            ))}
-          </select>
+      const [open, setOpen] = useState(false);
+      const wrapRef = useRef(null);
+      const hasCustomSim = refDate !== "2026-10-28" || Array.isArray(kycDocs);
 
-          <details data-kyc-details="true">
-            <summary
-              className={`list-none cursor-pointer glina-card border glina-border glina-text focus:outline-none focus:ring-2 focus:ring-accent ${
-                compact ? "px-2 py-0.5 rounded-md text-[11px]" : "px-2.5 py-1 rounded-lg text-xs"
-              }`}
-              title="Simule quais documentos do cadastro você já enviou"
-            >
-              {compact ? "Cadastro" : "Meu cadastro"}{Array.isArray(kycDocs) ? ` (${kycDocs.length}/3)` : ""}
-            </summary>
-            <div className="absolute left-0 top-full z-40 mt-1.5 w-60 max-w-[calc(100%-1rem)] p-2.5 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-1.5">
-              <div className="font-medium text-[11px]">Documentos já enviados (simulação, fictício)</div>
-              {KYC_DOC_OPTIONS.map((d) => {
-                const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
-                return (
-                  <label key={d.key} className="flex items-center gap-2 cursor-pointer text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(e) => {
-                        const cur = Array.isArray(kycDocs) ? kycDocs : [];
-                        onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
-                      }}
-                    />
-                    <span>{d.label}</span>
-                  </label>
-                );
-              })}
-              <div className="glina-muted text-[11px]">Depois pergunte: &quot;Que documento falta no meu cadastro?&quot;</div>
-              <button type="button" className="underline glina-muted text-[11px]" onClick={() => onChangeKycDocs(null)}>
-                Não informar
-              </button>
+      useEffect(() => {
+        if (!open) return;
+        const onDocClick = (e) => {
+          if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+            setOpen(false);
+          }
+        };
+        const onKey = (e) => {
+          if (e.key === "Escape") setOpen(false);
+        };
+        document.addEventListener("mousedown", onDocClick);
+        document.addEventListener("keydown", onKey);
+        return () => {
+          document.removeEventListener("mousedown", onDocClick);
+          document.removeEventListener("keydown", onKey);
+        };
+      }, [open]);
+
+      return (
+        <div ref={wrapRef} className="relative inline-flex items-center">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            title="Configurar data de referência e documentos de cadastro"
+            className={`inline-flex items-center gap-1.5 glina-card border glina-border glina-text hover:border-accent transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
+              compact ? "px-2 py-0.5 rounded-md text-[11px]" : "ml-1 px-2.5 py-1 rounded-lg text-xs"
+            }`}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <line x1="4" y1="21" x2="4" y2="14" />
+              <line x1="4" y1="10" x2="4" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12" y2="3" />
+              <line x1="20" y1="21" x2="20" y2="16" />
+              <line x1="20" y1="12" x2="20" y2="3" />
+              <line x1="1" y1="14" x2="7" y2="14" />
+              <line x1="9" y1="8" x2="15" y2="8" />
+              <line x1="17" y1="16" x2="23" y2="16" />
+            </svg>
+            <span>Simulação</span>
+            {hasCustomSim && <span className="w-1.5 h-1.5 rounded-full bg-accent inline-block" aria-hidden="true" />}
+          </button>
+
+          {open && (
+            <div className="absolute left-0 top-full z-40 mt-1.5 w-64 max-w-[calc(100vw-2rem)] p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-3">
+              <div className="space-y-1">
+                <label className="block font-medium text-[11px] glina-muted">Data de referência (vigência)</label>
+                <select
+                  aria-label="Data de referência de vigência"
+                  value={refDate}
+                  onChange={(e) => onChangeRefDate(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg glina-bg border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
+                >
+                  {REFERENCE_DATES.map((d) => (
+                    <option key={d.value} value={d.value}>{d.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="pt-2 border-t glina-border space-y-1.5">
+                <div className="font-medium text-[11px] glina-muted">
+                  Meu cadastro (fictício){Array.isArray(kycDocs) ? ` · ${kycDocs.length}/3` : ""}
+                </div>
+                {KYC_DOC_OPTIONS.map((d) => {
+                  const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
+                  return (
+                    <label key={d.key} className="flex items-center gap-2 cursor-pointer text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const cur = Array.isArray(kycDocs) ? kycDocs : [];
+                          onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
+                        }}
+                      />
+                      <span>{d.label}</span>
+                    </label>
+                  );
+                })}
+                <button type="button" className="underline glina-muted text-[11px]" onClick={() => onChangeKycDocs(null)}>
+                  Não informar
+                </button>
+              </div>
             </div>
-          </details>
+          )}
         </div>
       );
     }
@@ -1717,6 +1759,7 @@
       onRegenerate,
       onFeedback,
       compact = false,
+      isWideWidget = false,
       hideHeader = false,
       showPoweredBy = false,
       accentColor = null,
@@ -1752,9 +1795,6 @@
 
                 <div className="inline-flex items-center gap-2 text-sm font-semibold glina-text">
                   <span>Lina Compliance</span>
-                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-accent-soft text-accent">
-                    RAG + Temporal
-                  </span>
                 </div>
 
                 {viewMode === "chat" && (
@@ -1836,29 +1876,29 @@
               <div className="flex-1 min-h-0 overflow-y-auto">
                 {messages.length === 0 ? (
                   /* Empty Chat Home Screen */
-                  <div className={`min-h-full max-w-[768px] mx-auto ${compact ? "px-3 py-5" : "px-4 py-10"} flex flex-col items-center justify-center`}>
-                    <div className={`${compact ? "w-[72px] h-[108px] mb-2.5" : "w-[140px] h-[210px] mb-4"} flex items-center justify-center`}>
-                      <img src="/assets/lina/lina-ola.png" alt="Lina" className={`${compact ? "w-[72px] h-[108px]" : "w-[140px] h-[210px]"} object-contain`} />
+                  <div className={`min-h-full max-w-[768px] mx-auto ${compact ? (isWideWidget ? "px-5 py-7" : "px-3 py-5") : "px-4 py-10"} flex flex-col items-center justify-center`}>
+                    <div className={`${compact ? (isWideWidget ? "w-[96px] h-[144px] mb-3" : "w-[72px] h-[108px] mb-2.5") : "w-[140px] h-[210px] mb-4"} flex items-center justify-center transition-all`}>
+                      <img src="/assets/lina/lina-ola.png" alt="Lina" className={`${compact ? (isWideWidget ? "w-[96px] h-[144px]" : "w-[72px] h-[108px]") : "w-[140px] h-[210px]"} object-contain`} />
                     </div>
-                    <h1 className={`${compact ? "text-lg mb-1" : "text-2xl sm:text-3xl mb-2"} font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 text-center`}>
+                    <h1 className={`${compact ? (isWideWidget ? "text-xl mb-1.5" : "text-lg mb-1") : "text-2xl sm:text-3xl mb-2"} font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 text-center`}>
                       Como posso ajudar hoje?
                     </h1>
-                    <p className={`${compact ? "text-xs mb-4" : "text-sm mb-8"} text-zinc-500 dark:text-zinc-400 text-center max-w-md`}>
+                    <p className={`${compact ? (isWideWidget ? "text-xs mb-5" : "text-xs mb-4") : "text-sm mb-8"} text-zinc-500 dark:text-zinc-400 text-center max-w-md`}>
                       Tire dúvidas sobre regulamentos fictícios, cálculos de cotas, vigência temporal ou documentos KYC.
                     </p>
 
-                    <div className={`grid ${compact ? "grid-cols-1 gap-2" : "grid-cols-1 sm:grid-cols-2 gap-3"} w-full max-w-[660px]`}>
+                    <div className={`grid ${compact ? (isWideWidget ? "grid-cols-2 gap-2.5" : "grid-cols-1 gap-2") : "grid-cols-1 sm:grid-cols-2 gap-3"} w-full max-w-[660px]`}>
                       {SUGGESTION_CARDS.map((card, idx) => (
                         <button
                           key={idx}
                           type="button"
                           onClick={() => onSend(card.prompt, [])}
-                          className={`text-left ${compact ? "p-3 rounded-xl" : "p-4 rounded-2xl"} glina-card border glina-border hover:border-accent hover:shadow-sm transition-all group focus:outline-none focus:ring-2 focus:ring-accent`}
+                          className={`text-left ${compact && !isWideWidget ? "p-3 rounded-xl" : "p-4 rounded-2xl"} glina-card border glina-border hover:border-accent hover:shadow-sm transition-all group focus:outline-none focus:ring-2 focus:ring-accent`}
                         >
-                          <div className={`${compact ? "text-xs" : "text-sm"} font-semibold text-zinc-800 dark:text-zinc-100 group-hover:text-accent transition-colors`}>
+                          <div className={`${compact && !isWideWidget ? "text-xs" : "text-sm"} font-semibold text-zinc-800 dark:text-zinc-100 group-hover:text-accent transition-colors`}>
                             {card.title}
                           </div>
-                          <div className={`${compact ? "text-[11px]" : "text-xs"} text-zinc-500 dark:text-zinc-400 mt-0.5`}>
+                          <div className={`${compact && !isWideWidget ? "text-[11px]" : "text-xs"} text-zinc-500 dark:text-zinc-400 mt-0.5`}>
                             {card.subtitle}
                           </div>
                         </button>
@@ -1867,14 +1907,14 @@
                   </div>
                 ) : (
                   /* Messages Thread */
-                  <div className={`max-w-[768px] mx-auto ${compact ? "px-3 py-3.5 space-y-4" : "px-4 py-6 space-y-6"}`}>
+                  <div className={`max-w-[768px] mx-auto ${compact && !isWideWidget ? "px-3 py-3.5 space-y-4" : "px-4 py-6 space-y-6"}`}>
                     {messages.map((msg, idx) => {
                       const isLastAi = idx === messages.length - 1 && msg.role === "assistant";
                       return (
                         <Message
                           key={msg.id}
                           message={msg}
-                          compact={compact}
+                          compact={compact && !isWideWidget}
                           isStreaming={isStreaming && isLastAi}
                           onEditUserMessage={onEditUserMessage}
                           onRegenerate={onRegenerate}
@@ -2158,12 +2198,12 @@
       isMobile,
       isOpen,
       onOpen,
-      onMinimize,
       onClose,
       onNewChat,
       launcherRef,
       widgetWidth,
       widgetHeight,
+      onResizeWidget,
       accentColor,
       showWelcomeBubble,
       onDismissBubble,
@@ -2173,6 +2213,35 @@
       const dragStartYRef = useRef(null);
       const dragMovedRef = useRef(false);
       const [dragOffsetY, setDragOffsetY] = useState(0);
+      const [isResizing, setIsResizing] = useState(false);
+
+      const handleResizeStart = (e) => {
+        if (isMobile || !onResizeWidget) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const startW = widgetWidth;
+        const startH = widgetHeight;
+        setIsResizing(true);
+
+        const onMove = (ev) => {
+          const maxW = Math.min(680, Math.max(380, window.innerWidth - 32));
+          const maxH = Math.min(780, Math.max(480, window.innerHeight - 96));
+          const nextW = Math.round(Math.min(maxW, Math.max(340, startW + (startX - ev.clientX))));
+          const nextH = Math.round(Math.min(maxH, Math.max(440, startH + (startY - ev.clientY))));
+          onResizeWidget({ width: nextW, height: nextH });
+        };
+
+        const onUp = () => {
+          setIsResizing(false);
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+        };
+
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      };
 
       // Prevent Tab keyboard focus from leaking into hidden widget/sheet panels
       useEffect(() => {
@@ -2367,12 +2436,30 @@
                 maxWidth: "calc(100% - 2rem)",
                 maxHeight: "calc(100% - 2.5rem)",
               }}
-              className={`absolute bottom-5 right-5 z-40 rounded-[16px] glina-bg border glina-border shadow-2xl flex flex-col overflow-hidden origin-bottom-right transition-all duration-200 ease-out ${
+              className={`absolute bottom-5 right-5 z-40 rounded-[16px] glina-bg border glina-border shadow-2xl flex flex-col overflow-hidden origin-bottom-right ${
+                isResizing ? "" : "transition-all duration-200 ease-out"
+              } ${
                 isOpen
                   ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
                   : "opacity-0 scale-90 translate-y-2 pointer-events-none"
               }`}
             >
+              {/* Top-left resize handle (Desktop widget) */}
+              {onResizeWidget && (
+                <div
+                  role="separator"
+                  aria-label="Redimensionar widget"
+                  title="Arraste para redimensionar"
+                  onPointerDown={handleResizeStart}
+                  className="absolute top-0 left-0 w-4 h-4 z-50 cursor-nwse-resize flex items-start justify-start p-0.5 glina-muted opacity-50 hover:opacity-100"
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+                    <line x1="1" y1="7" x2="7" y2="1" />
+                    <line x1="1" y1="4" x2="4" y2="1" />
+                  </svg>
+                </div>
+              )}
+
               {/* Desktop Widget Header */}
               <div
                 style={{ borderTop: "3px solid var(--glina-accent)" }}
@@ -2406,20 +2493,9 @@
                   </button>
                   <button
                     type="button"
-                    onClick={onMinimize}
-                    aria-label="Minimizar chat"
-                    title="Minimizar"
-                    className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-                  >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                      <line x1="5" y1="12" x2="19" y2="12" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
                     onClick={onClose}
                     aria-label="Fechar chat"
-                    title="Fechar"
+                    title="Fechar (mantém histórico)"
                     className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -2507,6 +2583,7 @@
         readStoredOption("lina_device_mode", ["desktop", "mobile"], "desktop")
       );
       const [widgetOpen, setWidgetOpen] = useState(false);
+      const [widgetSize, setWidgetSize] = useState({ width: widgetWidth, height: widgetHeight });
       const [hasOpenedWidget, setHasOpenedWidget] = useState(false);
       const [showWelcomeBubble, setShowWelcomeBubble] = useState(false);
       const launcherRef = useRef(null);
@@ -2757,6 +2834,7 @@
             dispatch({ type: "SET_FEEDBACK", convId: activeConversation.id, msgId, feedback })
           }
           compact={isWidget || isMobile}
+          isWideWidget={isWidget && !isMobile && widgetSize.width >= 500}
           hideHeader={isWidget}
           showPoweredBy={isWidget}
           accentColor={accentColor}
@@ -2797,12 +2875,12 @@
             isMobile={isMobile}
             isOpen={widgetOpen}
             onOpen={handleOpenWidget}
-            onMinimize={handleCloseWidget}
             onClose={handleCloseWidget}
             onNewChat={handleWidgetNewChat}
             launcherRef={launcherRef}
-            widgetWidth={widgetWidth}
-            widgetHeight={widgetHeight}
+            widgetWidth={widgetSize.width}
+            widgetHeight={widgetSize.height}
+            onResizeWidget={setWidgetSize}
             accentColor={accentColor}
             showWelcomeBubble={showWelcomeBubble}
             onDismissBubble={() => setShowWelcomeBubble(false)}
