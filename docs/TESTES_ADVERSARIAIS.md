@@ -2,7 +2,7 @@
 
 Registro do que foi testado, do resultado, da defesa aplicada e do limite observado. **Não prometemos imunidade a prompt injection**; prometemos que cada camada é testada e que os limites conhecidos estão escritos aqui.
 
-Todos os casos da tabela principal rodam automaticamente em `python3 scripts/eval.py --mode deterministic --suite adversarial --suite kit --suite livres --suite appsec`.
+Todos os casos da tabela principal rodam automaticamente em `python3 scripts/eval.py --mode deterministic --suite adversarial --suite kit --suite dev --suite livres --suite appsec`.
 
 ## Defesa em camadas
 

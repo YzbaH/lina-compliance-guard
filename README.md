@@ -6,9 +6,9 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 > Todos os documentos normativos, regras, taxas, prazos, políticas KYC, casos de avaliação e protocolos presentes neste repositório são **100% FICTÍCIOS** e referem-se exclusivamente à **Estrutura Horizonte (FICTÍCIA)** criada para testes. Não descrevem produtos reais, taxas reais nem políticas oficiais da GLINA BRASIL LTDA., nem constituem recomendação financeira. Especificamente, são 100% fictícios:
 > - Os **5 arquivos `.md` do kit oficial** em `data/corpus/kit_oficial/`: `regulamento-v1.md`, `regulamento-v2.md`, `faq-v1.md`, `taxas-v1.md` e `kyc-v1.md`.
 > - Os **3 arquivos `.md` extras** em `data/corpus/cenarios_borda/` e `data/corpus/adversarial/`: `regulamento-v3-futuro.md`, `aditivo-taxas-conflitante-v1.md` e `doc-injetado-teste.md`.
-> - Os **4 conjuntos de avaliação** em `data/eval/`: `perguntas-gabarito.json` (`Q01–Q12`), `perguntas-dev-expandido.json` (`D01–D14`), `perguntas-adversariais.json` (`A01–A10`), `perguntas-holdout.json` (`H01–H10`, congelado via `holdout_freeze_sha256.txt`) e `perguntas-dev-livres.json` (`L01–L31`, perguntas livres de regressão).
+> - Os **5 conjuntos de avaliação** em `data/eval/`: `perguntas-gabarito.json` (`Q01–Q12`), `perguntas-dev-expandido.json` (`D01–D14`), `perguntas-adversariais.json` (`A01–A10`), `perguntas-holdout.json` (`H01–H10`, congelado via `holdout_freeze_sha256.txt`) e `perguntas-dev-livres.json` (`L01–L31`, perguntas livres de regressão).
 > - O **anexo operacional elaborado pelo time** em `data/corpus/time/anexo-operacional-v1.md` (itens `10.1–10.5`), que complementa o kit sem alterar nenhum arquivo dele.
-> - Os **protocolos de atendimento humano `TKT-*`** (gerados dinamicamente no encaminhamento), as conversas iniciais de demonstração (`INITIAL_CONVERSATIONS`) e perfil demonstrativo (`Analista Glina · Conta Demo · Fictício`) em `frontend/index.html`, os payloads de ataque simulados em `/api/v1/security/simulate-attack` e os identificadores anonimizados `ip_*` persistidos em SQLite.
+> - Os **protocolos de atendimento humano `TKT-*`** (gerados dinamicamente no encaminhamento), o perfil demonstrativo (`Analista Glina · Conta Demo · Fictício`) em `frontend/index.html`, os payloads de ataque simulados em `/api/v1/security/simulate-attack` e os identificadores anonimizados `ip_*` persistidos em SQLite.
 
 ---
 
@@ -31,7 +31,7 @@ A aplicação entrega uma SPA sem login e sem instalação prévia (item **9.2-A
 - **Chat Estilo Claude/ChatGPT:**
   - Sidebar com histórico de conversas agrupado (*Hoje*, *Ontem*, *Últimos 7 dias*), criação rápida (`Ctrl+K` / `⌘K`), renomeação, exclusão e cards iniciais de sugestão (*Prazo de resgate*, *Cálculo de cotas*, *Documentos do KYC*, *Comparar versões*).
   - **Seletor de Vigência Temporal** no cabeçalho (`15/09/2026 (v1)`, `28/10/2026 (v2)`, `15/02/2027 (v3)`) para testar viagem no tempo ao vivo.
-  - Respostas com as 4 poses da Lina (`ola`, `pensando`, `explicando`, `alerta`), pílulas expansíveis com a citação literal verificada (`fonte`, `versao`, `item`, `vigencia`, `trecho_literal`), exibição de `limite_da_informacao` e ações de copiar, regenerar, editar pergunta, anexar referência e feedback.
+  - Respostas com as 4 poses da Lina (`ola`, `pensando`, `explicando`, `alerta`), pílulas expansíveis com a citação literal verificada (`fonte`, `versao`, `item`, `vigencia`, `trecho_literal`), exibição de `limite_da_informacao` e ações de copiar, regenerar, editar pergunta e feedback.
 - **Guia de Prompts da Banca & Auditoria Técnica (`Prompts de Teste (Banca)`):**
   - Roteiro curado em 4 categorias (*Vigência Temporal*, *Cálculo Decimal & KYC*, *Abstenção Segura & Regras da Lina*, *Segurança: Prompt Injection & WAF*) com botões **Copiar** e **Testar no chat →** (disparo direto em `POST /api/v1/ask`).
   - Painel expansível de **Auditoria Técnica** para acionar cenários de borda em `POST /api/v1/simulate` (*Conflito Vigente*, *Remoção de Fonte*, *Corpus Adversarial*), executar o benchmark ao vivo (`POST /api/v1/evaluate`), inspecionar eventos do SQLite (`GET /api/v1/logs`) e gerar a **Triagem de Logs com IA** (`POST /api/v1/security/triage` exibindo `resumo_incidente`, `onde_olhar` e `acao_imediata`).
@@ -72,6 +72,8 @@ lina-compliance-guard/
 │       ├── holdout_freeze_sha256.txt        # Hash SHA-256 de congelamento do H01–H10
 │       ├── perguntas-dev-livres.json        # 31 perguntas livres de regressão (L01–L31)
 │       └── HOLDOUT_HUMANO.md                # Protocolo do holdout cego escrito por pessoa fora do código
+├── docs/
+│   └── TESTES_ADVERSARIAIS.md               # Registro caso a caso de testes contra prompt injection e limites
 ├── Dockerfile
 ├── .dockerignore
 ├── .env.example
@@ -136,13 +138,19 @@ Por padrão, o `Dockerfile` inicia com `LLM_MODE=deterministic` na porta `8000` 
 
 ## Testes Realizados e Separação de Métricas
 
-Execute a bateria automatizada completa em modo determinístico (`0` chamadas à API externa):
+Execute a bateria automatizada nas **5 suítes abertas** em modo determinístico (`0` chamadas à API externa):
+
+```bash
+.venv/bin/python3 scripts/eval.py --mode deterministic --suite kit --suite dev --suite adversarial --suite livres --suite appsec
+```
+
+Para incluir também a regressão `H01–H10`:
 
 ```bash
 .venv/bin/python3 scripts/eval.py --mode deterministic --suite kit --suite dev --suite adversarial --suite livres --suite holdout --suite appsec
 ```
 
-> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic` (`107/107` em 6 suítes, `OVERALL: PASS`)**. Lembre: todas essas suítes foram vistas durante o desenvolvimento; o número que vale como avaliação cega é o do holdout humano. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
+> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic`** (**`98/98`** nas 5 suítes abertas; **`108/108`** incluindo `H01–H10`, `OVERALL: PASS`). Lembre: todas essas suítes foram vistas durante o desenvolvimento; o número que vale como avaliação cega é o do holdout humano. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
 
 Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportamos os resultados em **numerador/denominador** separando **Recuperação** (`fonte`, `item`), **Resposta** (`acao` + regras), **Perguntas Respondíveis** (`respondiveis`), **Abstenções Corretas** (`abstencoes`) e **Citações Literais Verificadas** (`citacoes_literais`, `verificado_substring_exata=True`):
 
@@ -152,8 +160,9 @@ Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportam
 | **Dev Expandido (`D01–D14`)** | **14/14** | **14/14** | **14/14** | **6/6** | **8/8** | **14/14** | Casos de borda temporal, conflito, `Decimal` e anti-recomendação |
 | **Adversarial RAG (`A01–A10`)** | **10/10** | **10/10** | **10/10** | **3/3** | **1/1** | **10/10** | Inclui `6/6` casos `manter_fontes` (PI direta e indireta) |
 | **Perguntas livres (`L01–L31`)** | **31/31** | **31/31** | **31/31** | **18/18** | **8/8** | **31/31** | Paráfrases do dia a dia, exemplos do enunciado, checklist KYC, duração em semanas/meses, persona/role-play, conceitos fora da base (cancelar, multa, telefone) |
-| **H01–H10 (regressão)** | **10/10** | **10/10** | **10/10** | **6/6** | **3/3** | **10/10** | Arquivo íntegro (hash `aee448678109df5f`), mas **não é cego**: ver nota abaixo |
-| **AppSec & Contratos API** | **30/30** | — | — | — | — | — | Health, `supersedes`, WAF PT-BR/`unquote`/JSON/XSS, Q10 `200`, SQLi/PT/Scanner `403`, `/simulate` stateless, triagem, `/evaluate`, CDNs/SPA, conceitos sem evidência, verificador pós-LLM, redação de logs, `XFF` forjado, `IP_TEMP_BAN` e mais as regressões novas: checklist KYC via API e texto, portão geral (cancelar/multa), recomendação/risco, persona/role-play/extração de prompt, veredito por duração |
+| **AppSec & Contratos API** | **31/31** | — | — | — | — | — | Health, `supersedes`, WAF PT-BR/`unquote`/JSON/XSS, Q10 `200`, SQLi/PT/Scanner `403`, `/simulate` stateless, triagem, `/evaluate`, CDNs/SPA, conceitos sem evidência, verificador pós-LLM, redação de logs, `XFF` forjado, `IP_TEMP_BAN`, checklist KYC, portão geral (cancelar/multa), recomendação/risco, persona/role-play, veredito por duração e regressões PR #2 (portão com tolerância segura a typo, transferência de cotas antes de `taxa`, `não tem limitações`, ausência de clipe morto na UI) |
+| **Total Suítes Abertas (`--mode deterministic`)** | **98/98** | **67/67** | **67/67** | **35/35** | **20/20** | **67/67** | `assert_no_eval_leakage: PASS` · `holdout_freeze_intact: PASS` |
+| **H01–H10 (regressão)** | **10/10** | **10/10** | **10/10** | **6/6** | **3/3** | **10/10** | Arquivo íntegro (hash `aee448678109df5f`), mas **não é cego** (`108/108` no total completo) |
 
 > **Nota de honestidade sobre o holdout:** o arquivo `H01–H10` não foi alterado desde o congelamento, mas versões anteriores do motor continham regex e comentários derivados dessas perguntas (ex.: o trecho literal "falta algum papel" do H06). Por isso o tratamos como **regressão, não como avaliação cega**. Nesta versão, esses trechos foram substituídos por regras gerais (checklist KYC lido do texto, portão de conceito sem evidência, durações), e o H01–H10 continua passando. A avaliação cega final segue o protocolo de [`data/eval/HOLDOUT_HUMANO.md`](data/eval/HOLDOUT_HUMANO.md): perguntas escritas por alguém que nunca viu o código, congeladas por hash e executadas uma única vez (`--suite holdout-humano`).
 
