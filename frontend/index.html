@@ -111,6 +111,23 @@
     .typing-dot:nth-child(2) { animation: pulseDot 1.2s infinite 0.2s; }
     .typing-dot:nth-child(3) { animation: pulseDot 1.2s infinite 0.4s; }
 
+    @keyframes widgetPulse {
+      0% { box-shadow: 0 0 0 0 rgba(160, 128, 90, 0.45); }
+      70% { box-shadow: 0 0 0 12px rgba(160, 128, 90, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(160, 128, 90, 0); }
+    }
+    .animate-widget-pulse {
+      animation: widgetPulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+
+    @keyframes bubblePop {
+      from { opacity: 0; transform: translateY(6px) scale(0.95); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-bubble {
+      animation: bubblePop 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
     /* Custom subtle scrollbar */
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
@@ -667,6 +684,7 @@
       viewMode,
       onChangeViewMode,
       isOpen,
+      contained = false,
       onCloseMobile,
       onNewChat,
       onSelectChat,
@@ -692,20 +710,28 @@
 
       return (
         <React.Fragment>
-          {/* Mobile backdrop overlay */}
+          {/* Mobile / contained drawer backdrop overlay */}
           {isOpen && (
             <div
               onClick={onCloseMobile}
               aria-hidden="true"
-              className="fixed inset-0 z-30 bg-black/40 backdrop-blur-xs md:hidden transition-opacity"
+              className={`${
+                contained ? "absolute" : "fixed md:hidden"
+              } inset-0 z-30 bg-black/40 backdrop-blur-xs transition-opacity`}
             />
           )}
 
           <aside
             aria-label="Histórico de conversas"
-            className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col glina-bg-2 glina-border border-r transition-all duration-300 ease-out overflow-hidden shrink-0 ${
-              isOpen ? "w-[260px] translate-x-0" : "w-0 -translate-x-full md:translate-x-0 md:border-r-0"
-            }`}
+            className={`${
+              contained
+                ? `absolute inset-y-0 left-0 z-40 ${
+                    isOpen ? "w-[260px] translate-x-0 shadow-xl" : "w-0 -translate-x-full border-r-0"
+                  }`
+                : `fixed md:static inset-y-0 left-0 z-40 ${
+                    isOpen ? "w-[260px] translate-x-0" : "w-0 -translate-x-full md:translate-x-0 md:border-r-0"
+                  }`
+            } flex flex-col glina-bg-2 glina-border border-r transition-all duration-300 ease-out overflow-hidden shrink-0`}
           >
             <div className="w-[260px] flex flex-col h-full">
               {/* Top: New Chat button */}
@@ -870,7 +896,7 @@
     // 6. MESSAGE COMPONENT
     // =========================================================================
 
-    function Message({ message, isStreaming, onEditUserMessage, onRegenerate, onFeedback }) {
+    function Message({ message, isStreaming, compact = false, onEditUserMessage, onRegenerate, onFeedback }) {
       const [copied, setCopied] = useState(false);
       const [isEditing, setIsEditing] = useState(false);
       const [editText, setEditText] = useState(message.content);
@@ -957,16 +983,16 @@
         );
       }
 
-      // AI message: left-aligned, no bubble, with Lina at half original size (140x210) + subtle corner source pills
+      // AI message: left-aligned, scales Lina cleanly in compact/widget/mobile layouts
       return (
-        <div className="flex items-start gap-4 group">
-          <div className="w-[140px] h-[210px] shrink-0 flex items-center justify-center">
+        <div className={`flex items-start ${compact ? "gap-2.5" : "gap-4"} group`}>
+          <div className={`${compact ? "w-[52px] h-[78px]" : "w-[140px] h-[210px]"} shrink-0 flex items-center justify-center`}>
             <img
               src={isStreaming ? "/assets/lina/lina-pensando.png" : `/assets/lina/${message.linaPose || "lina-explicando.png"}`}
               alt="Lina IA"
-              width="140"
-              height="210"
-              className="w-[140px] h-[210px] object-contain block"
+              width={compact ? "52" : "140"}
+              height={compact ? "78" : "210"}
+              className={`${compact ? "w-[52px] h-[78px]" : "w-[140px] h-[210px]"} object-contain block`}
             />
           </div>
 
@@ -1088,18 +1114,18 @@
     // 7. CHAT INPUT COMPONENT
     // =========================================================================
 
-    function ChatInput({ onSend, isStreaming, onStop }) {
+    function ChatInput({ onSend, isStreaming, onStop, compact = false, showPoweredBy = false, accentColor = null }) {
       const [text, setText] = useState("");
       const textareaRef = useRef(null);
 
-      // Auto-grow textarea up to ~8 lines
+      // Auto-grow textarea up to ~8 lines (4 lines in compact widget)
       useEffect(() => {
         const el = textareaRef.current;
         if (!el) return;
         el.style.height = "auto";
-        const maxHeight = 8 * 24;
+        const maxHeight = (compact ? 4 : 8) * 24;
         el.style.height = Math.min(el.scrollHeight, maxHeight) + "px";
-      }, [text]);
+      }, [text, compact]);
 
       const handleSubmit = () => {
         if (isStreaming) return;
@@ -1119,24 +1145,24 @@
       const canSend = text.trim().length > 0 && !isStreaming;
 
       return (
-        <div className="w-full max-w-[768px] mx-auto px-4 pb-4 pt-2">
+        <div className={`w-full shrink-0 ${compact ? "px-2.5 pb-2.5 pt-1.5" : "max-w-[768px] mx-auto px-4 pb-4 pt-2"}`}>
           {/* Stop generation button */}
           {isStreaming && (
-            <div className="flex justify-center mb-2.5">
+            <div className="flex justify-center mb-2">
               <button
                 type="button"
                 onClick={onStop}
                 aria-label="Parar geração"
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 shadow-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 shadow-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
               >
-                <span className="w-2.5 h-2.5 rounded-xs bg-accent"></span>
+                <span className="w-2 h-2 rounded-xs bg-accent"></span>
                 Parar geração
               </button>
             </div>
           )}
 
           <div className="rounded-2xl glina-card border glina-border shadow-sm focus-within:border-accent focus-within:shadow-md transition-all">
-            <div className="flex items-end gap-2 p-2.5">
+            <div className={`flex items-end gap-2 ${compact ? "p-1.5" : "p-2.5"}`}>
               <textarea
                 ref={textareaRef}
                 rows={1}
@@ -1145,7 +1171,7 @@
                 onKeyDown={handleKeyDown}
                 placeholder="Envie uma mensagem para a Lina..."
                 aria-label="Mensagem para a IA"
-                className="flex-1 max-h-[192px] py-2 px-2 bg-transparent text-[15px] glina-text placeholder:opacity-55 resize-none focus:outline-none leading-6"
+                className={`flex-1 max-h-[192px] ${compact ? "py-1.5 px-2 text-[13.5px]" : "py-2 px-2 text-[15px]"} bg-transparent glina-text placeholder:opacity-55 resize-none focus:outline-none leading-6`}
               />
 
               <button
@@ -1153,6 +1179,7 @@
                 onClick={handleSubmit}
                 disabled={!canSend}
                 aria-label="Enviar mensagem"
+                style={canSend && accentColor ? { backgroundColor: accentColor, color: "#ffffff" } : undefined}
                 className={`p-2 rounded-xl shrink-0 transition-all focus:outline-none focus:ring-2 focus:ring-accent ${
                   canSend
                     ? "glina-btn hover:opacity-90 shadow-xs"
@@ -1167,9 +1194,15 @@
             </div>
           </div>
 
-          <p className="mt-2 text-center text-[11px] text-zinc-400 dark:text-zinc-500">
-            A IA pode cometer erros. Verifique informações importantes. Dados 100% FICTÍCIOS (Estrutura Horizonte).
-          </p>
+          {showPoweredBy ? (
+            <p className="mt-1.5 text-center text-[10px] glina-muted">
+              Powered by Lina Compliance · Dados 100% FICTÍCIOS
+            </p>
+          ) : (
+            <p className="mt-2 text-center text-[11px] text-zinc-400 dark:text-zinc-500">
+              A IA pode cometer erros. Verifique informações importantes. Dados 100% FICTÍCIOS (Estrutura Horizonte).
+            </p>
+          )}
         </div>
       );
     }
@@ -1581,6 +1614,10 @@
       onEditUserMessage,
       onRegenerate,
       onFeedback,
+      compact = false,
+      hideHeader = false,
+      showPoweredBy = false,
+      accentColor = null,
     }) {
       const bottomRef = useRef(null);
 
@@ -1594,56 +1631,129 @@
       const messages = conversation ? conversation.messages : [];
 
       return (
-        <div className="flex-1 flex flex-col min-w-0 h-dvh glina-bg">
-          {/* Thin top header: only Lina Compliance + Reference Date + Theme Toggle */}
-          <header className="min-h-14 py-2 px-4 border-b glina-border glina-bg flex flex-wrap items-center justify-between gap-2 shrink-0 backdrop-blur-md z-20">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onToggleSidebar}
-                aria-label={sidebarOpen ? "Recolher barra lateral" : "Abrir barra lateral"}
-                className="p-2 rounded-lg glina-muted hover:opacity-80 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <line x1="9" y1="3" x2="9" y2="21" />
-                </svg>
-              </button>
+        <div className="flex-1 flex flex-col min-w-0 h-full min-h-0 glina-bg">
+          {/* Thin top header (fullscreen desktop & mobile) */}
+          {!hideHeader ? (
+            <header className="min-h-14 py-2 px-4 border-b glina-border glina-bg flex flex-wrap items-center justify-between gap-2 shrink-0 backdrop-blur-md z-20">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={onToggleSidebar}
+                  aria-label={sidebarOpen ? "Recolher barra lateral" : "Abrir barra lateral"}
+                  className="p-2 rounded-lg glina-muted hover:opacity-80 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="2" />
+                    <line x1="9" y1="3" x2="9" y2="21" />
+                  </svg>
+                </button>
 
-              <div className="inline-flex items-center gap-2 text-sm font-semibold glina-text">
-                <span>Lina Compliance</span>
-                <span className="text-[11px] font-normal px-2 py-0.5 rounded-md bg-accent-soft text-accent">
-                  RAG + Temporal
-                </span>
+                <div className="inline-flex items-center gap-2 text-sm font-semibold glina-text">
+                  <span>Lina Compliance</span>
+                  <span className="text-[11px] font-normal px-2 py-0.5 rounded-md bg-accent-soft text-accent">
+                    RAG + Temporal
+                  </span>
+                </div>
+
+                {viewMode === "chat" && (
+                  <select
+                    aria-label="Data de referência de vigência"
+                    value={refDate}
+                    onChange={(e) => onChangeRefDate(e.target.value)}
+                    className="ml-1 px-2.5 py-1 rounded-lg glina-card border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
+                  >
+                    {REFERENCE_DATES.map((d) => (
+                      <option key={d.value} value={d.value}>{d.label}</option>
+                    ))}
+                  </select>
+                )}
+
+                {viewMode === "chat" && (
+                  <details className="relative">
+                    <summary
+                      className="list-none cursor-pointer px-2.5 py-1 rounded-lg glina-card border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
+                      title="Simule quais documentos do cadastro você já enviou"
+                    >
+                      Meu cadastro{Array.isArray(kycDocs) ? ` (${kycDocs.length}/3)` : ""}
+                    </summary>
+                    <div className="absolute left-0 z-30 mt-2 w-68 max-w-[80vw] p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-2">
+                      <div className="font-medium">Documentos que já enviei (simulação, fictício)</div>
+                      {KYC_DOC_OPTIONS.map((d) => {
+                        const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
+                        return (
+                          <label key={d.key} className="flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const cur = Array.isArray(kycDocs) ? kycDocs : [];
+                                onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
+                              }}
+                            />
+                            <span>{d.label}</span>
+                          </label>
+                        );
+                      })}
+                      <div className="glina-muted">Depois pergunte: "Que documento falta no meu cadastro?"</div>
+                      <button type="button" className="underline glina-muted" onClick={() => onChangeKycDocs(null)}>
+                        Não informar
+                      </button>
+                    </div>
+                  </details>
+                )}
               </div>
 
-              {viewMode === "chat" && (
+              {/* Theme toggle */}
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label={darkMode ? "Alternar para modo claro" : "Alternar para modo escuro"}
+                title={darkMode ? "Modo claro" : "Modo escuro"}
+                className="p-2 rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                {darkMode ? (
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="5" />
+                    <line x1="12" y1="1" x2="12" y2="3" />
+                    <line x1="12" y1="21" x2="12" y2="23" />
+                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                    <line x1="1" y1="12" x2="3" y2="12" />
+                    <line x1="21" y1="12" x2="23" y2="12" />
+                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+                  </svg>
+                ) : (
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                  </svg>
+                )}
+              </button>
+            </header>
+          ) : (
+            /* Compact inline controls inside widget/bottom-sheet so Time-Travel, KYC & Prompts stay accessible */
+            <div className="px-3 py-1.5 border-b glina-border glina-bg-2 flex flex-wrap items-center justify-between gap-1.5 shrink-0 text-[11px]">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <select
                   aria-label="Data de referência de vigência"
                   value={refDate}
                   onChange={(e) => onChangeRefDate(e.target.value)}
-                  className="ml-1 px-2.5 py-1 rounded-lg glina-card border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
+                  className="px-2 py-0.5 rounded-md glina-card border glina-border text-[11px] glina-text focus:outline-none focus:ring-1 focus:ring-accent"
                 >
                   {REFERENCE_DATES.map((d) => (
                     <option key={d.value} value={d.value}>{d.label}</option>
                   ))}
                 </select>
-              )}
-
-              {viewMode === "chat" && (
                 <details className="relative">
-                  <summary
-                    className="list-none cursor-pointer px-2.5 py-1 rounded-lg glina-card border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
-                    title="Simule quais documentos do cadastro você já enviou"
-                  >
-                    Meu cadastro{Array.isArray(kycDocs) ? ` (${kycDocs.length}/3)` : ""}
+                  <summary className="list-none cursor-pointer px-2 py-0.5 rounded-md glina-card border glina-border text-[11px] glina-text">
+                    Cadastro{Array.isArray(kycDocs) ? ` (${kycDocs.length}/3)` : ""}
                   </summary>
-                  <div className="absolute z-30 mt-2 w-72 p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-2">
-                    <div className="font-medium">Documentos que já enviei (simulação, fictício)</div>
+                  <div className="absolute left-0 z-40 mt-1.5 w-60 p-2.5 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-1.5">
+                    <div className="font-medium text-[11px]">Documentos já enviados (fictício)</div>
                     {KYC_DOC_OPTIONS.map((d) => {
                       const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
                       return (
-                        <label key={d.key} className="flex items-center gap-2 cursor-pointer">
+                        <label key={d.key} className="flex items-center gap-2 cursor-pointer text-[11px]">
                           <input
                             type="checkbox"
                             checked={checked}
@@ -1656,42 +1766,21 @@
                         </label>
                       );
                     })}
-                    <div className="glina-muted">Depois pergunte: "Que documento falta no meu cadastro?"</div>
-                    <button type="button" className="underline glina-muted" onClick={() => onChangeKycDocs(null)}>
+                    <button type="button" className="underline glina-muted text-[11px]" onClick={() => onChangeKycDocs(null)}>
                       Não informar
                     </button>
                   </div>
                 </details>
-              )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onChangeViewMode(viewMode === "lab" ? "chat" : "lab")}
+                className="px-2 py-0.5 rounded-md glina-card border glina-border text-[11px] font-medium glina-text hover:opacity-85"
+              >
+                {viewMode === "lab" ? "← Chat" : "Prompts"}
+              </button>
             </div>
-
-            {/* Theme toggle */}
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={darkMode ? "Alternar para modo claro" : "Alternar para modo escuro"}
-              title={darkMode ? "Modo claro" : "Modo escuro"}
-              className="p-2 rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
-            >
-              {darkMode ? (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="5" />
-                  <line x1="12" y1="1" x2="12" y2="3" />
-                  <line x1="12" y1="21" x2="12" y2="23" />
-                  <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-                  <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-                  <line x1="1" y1="12" x2="3" y2="12" />
-                  <line x1="21" y1="12" x2="23" y2="12" />
-                  <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-                  <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-                </svg>
-              ) : (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-                </svg>
-              )}
-            </button>
-          </header>
+          )}
 
           {viewMode === "lab" ? (
             <PromptGuide
@@ -1704,61 +1793,69 @@
           ) : (
             <React.Fragment>
               {/* Scrollable message area */}
-              <div className="flex-1 overflow-y-auto">
-            {messages.length === 0 ? (
-              /* Empty Chat Home Screen */
-              <div className="h-full max-w-[768px] mx-auto px-4 flex flex-col items-center justify-center py-10">
-                <div className="w-[140px] h-[210px] mb-4 flex items-center justify-center">
-                  <img src="/assets/lina/lina-ola.png" alt="Lina" className="w-[140px] h-[210px] object-contain" />
-                </div>
-                <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 text-center mb-2">
-                  Como posso ajudar hoje?
-                </h1>
-                <p className="text-sm text-zinc-500 dark:text-zinc-400 text-center max-w-md mb-8">
-                  Tire dúvidas sobre regulamentos fictícios, cálculos de cotas, vigência temporal ou documentos KYC.
-                </p>
+              <div className="flex-1 min-h-0 overflow-y-auto">
+                {messages.length === 0 ? (
+                  /* Empty Chat Home Screen */
+                  <div className={`min-h-full max-w-[768px] mx-auto ${compact ? "px-3 py-5" : "px-4 py-10"} flex flex-col items-center justify-center`}>
+                    <div className={`${compact ? "w-[72px] h-[108px] mb-2.5" : "w-[140px] h-[210px] mb-4"} flex items-center justify-center`}>
+                      <img src="/assets/lina/lina-ola.png" alt="Lina" className={`${compact ? "w-[72px] h-[108px]" : "w-[140px] h-[210px]"} object-contain`} />
+                    </div>
+                    <h1 className={`${compact ? "text-lg mb-1" : "text-2xl sm:text-3xl mb-2"} font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 text-center`}>
+                      Como posso ajudar hoje?
+                    </h1>
+                    <p className={`${compact ? "text-xs mb-4" : "text-sm mb-8"} text-zinc-500 dark:text-zinc-400 text-center max-w-md`}>
+                      Tire dúvidas sobre regulamentos fictícios, cálculos de cotas, vigência temporal ou documentos KYC.
+                    </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-[660px]">
-                  {SUGGESTION_CARDS.map((card, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => onSend(card.prompt, [])}
-                      className="text-left p-4 rounded-2xl glina-card border glina-border hover:border-accent hover:shadow-sm transition-all group focus:outline-none focus:ring-2 focus:ring-accent"
-                    >
-                      <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100 group-hover:text-accent transition-colors">
-                        {card.title}
-                      </div>
-                      <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                        {card.subtitle}
-                      </div>
-                    </button>
-                  ))}
-                </div>
+                    <div className={`grid ${compact ? "grid-cols-1 gap-2" : "grid-cols-1 sm:grid-cols-2 gap-3"} w-full max-w-[660px]`}>
+                      {SUGGESTION_CARDS.map((card, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => onSend(card.prompt, [])}
+                          className={`text-left ${compact ? "p-3 rounded-xl" : "p-4 rounded-2xl"} glina-card border glina-border hover:border-accent hover:shadow-sm transition-all group focus:outline-none focus:ring-2 focus:ring-accent`}
+                        >
+                          <div className={`${compact ? "text-xs" : "text-sm"} font-semibold text-zinc-800 dark:text-zinc-100 group-hover:text-accent transition-colors`}>
+                            {card.title}
+                          </div>
+                          <div className={`${compact ? "text-[11px]" : "text-xs"} text-zinc-500 dark:text-zinc-400 mt-0.5`}>
+                            {card.subtitle}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  /* Messages Thread */
+                  <div className={`max-w-[768px] mx-auto ${compact ? "px-3 py-3.5 space-y-4" : "px-4 py-6 space-y-6"}`}>
+                    {messages.map((msg, idx) => {
+                      const isLastAi = idx === messages.length - 1 && msg.role === "assistant";
+                      return (
+                        <Message
+                          key={msg.id}
+                          message={msg}
+                          compact={compact}
+                          isStreaming={isStreaming && isLastAi}
+                          onEditUserMessage={onEditUserMessage}
+                          onRegenerate={onRegenerate}
+                          onFeedback={onFeedback}
+                        />
+                      );
+                    })}
+                    <div ref={bottomRef} />
+                  </div>
+                )}
               </div>
-            ) : (
-              /* Messages Thread */
-              <div className="max-w-[768px] mx-auto px-4 py-6 space-y-6">
-                {messages.map((msg, idx) => {
-                  const isLastAi = idx === messages.length - 1 && msg.role === "assistant";
-                  return (
-                    <Message
-                      key={msg.id}
-                      message={msg}
-                      isStreaming={isStreaming && isLastAi}
-                      onEditUserMessage={onEditUserMessage}
-                      onRegenerate={onRegenerate}
-                      onFeedback={onFeedback}
-                    />
-                  );
-                })}
-                <div ref={bottomRef} />
-              </div>
-            )}
-          </div>
 
               {/* Fixed bottom ChatInput */}
-              <ChatInput onSend={onSend} isStreaming={isStreaming} onStop={onStop} />
+              <ChatInput
+                onSend={onSend}
+                isStreaming={isStreaming}
+                onStop={onStop}
+                compact={compact}
+                showPoweredBy={showPoweredBy}
+                accentColor={accentColor}
+              />
             </React.Fragment>
           )}
         </div>
@@ -1766,21 +1863,498 @@
     }
 
     // =========================================================================
-    // 9. ROOT APP COMPONENT
+    // 10. PREVIEW BAR, MOCK COMPANY SITE, FLOATING WIDGET & PHONE FRAME
     // =========================================================================
 
-    function App() {
+    function readStoredOption(key, allowed, fallback) {
+      try {
+        const val = window.localStorage.getItem(key);
+        return allowed.includes(val) ? val : fallback;
+      } catch (err) {
+        return fallback;
+      }
+    }
+
+    function saveStoredOption(key, value) {
+      try {
+        window.localStorage.setItem(key, value);
+      } catch (err) {}
+    }
+
+    function PreviewBar({ displayMode, onChangeDisplayMode, deviceMode, onChangeDeviceMode, darkMode, onToggleTheme, accentColor }) {
+      const activeStyle = accentColor ? { backgroundColor: accentColor, color: "#ffffff" } : undefined;
+      return (
+        <div className="min-h-11 px-3 py-1.5 border-b glina-border glina-bg-2 flex flex-wrap items-center justify-between gap-2 shrink-0 z-50">
+          <div className="flex items-center gap-2 text-xs font-medium glina-text">
+            <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: accentColor || "var(--glina-accent)" }} />
+            <span>Lina Compliance</span>
+            <span className="hidden sm:inline text-[11px] glina-muted">· Prévia de Incorporação (FICTÍCIO)</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Segmented control: Tela cheia | Widget flutuante */}
+            <div role="group" aria-label="Modo de exibição" className="inline-flex p-0.5 rounded-lg glina-card border glina-border text-xs">
+              <button
+                type="button"
+                onClick={() => onChangeDisplayMode("fullscreen")}
+                aria-pressed={displayMode === "fullscreen"}
+                style={displayMode === "fullscreen" ? activeStyle : undefined}
+                className={`px-2.5 py-1 rounded-md font-medium transition-all ${
+                  displayMode === "fullscreen" ? "glina-btn shadow-2xs" : "glina-muted hover:opacity-85"
+                }`}
+              >
+                Tela cheia
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeDisplayMode("widget")}
+                aria-pressed={displayMode === "widget"}
+                style={displayMode === "widget" ? activeStyle : undefined}
+                className={`px-2.5 py-1 rounded-md font-medium transition-all ${
+                  displayMode === "widget" ? "glina-btn shadow-2xs" : "glina-muted hover:opacity-85"
+                }`}
+              >
+                Widget flutuante
+              </button>
+            </div>
+
+            {/* Segmented control: Desktop | Celular */}
+            <div role="group" aria-label="Dispositivo de prévia" className="inline-flex p-0.5 rounded-lg glina-card border glina-border text-xs">
+              <button
+                type="button"
+                onClick={() => onChangeDeviceMode("desktop")}
+                aria-pressed={deviceMode === "desktop"}
+                style={deviceMode === "desktop" ? activeStyle : undefined}
+                className={`px-2.5 py-1 rounded-md font-medium transition-all inline-flex items-center gap-1.5 ${
+                  deviceMode === "desktop" ? "glina-btn shadow-2xs" : "glina-muted hover:opacity-85"
+                }`}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <rect x="2" y="3" width="20" height="14" rx="2" />
+                  <line x1="8" y1="21" x2="16" y2="21" />
+                  <line x1="12" y1="17" x2="12" y2="21" />
+                </svg>
+                <span>Desktop</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeDeviceMode("mobile")}
+                aria-pressed={deviceMode === "mobile"}
+                style={deviceMode === "mobile" ? activeStyle : undefined}
+                className={`px-2.5 py-1 rounded-md font-medium transition-all inline-flex items-center gap-1.5 ${
+                  deviceMode === "mobile" ? "glina-btn shadow-2xs" : "glina-muted hover:opacity-85"
+                }`}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <rect x="5" y="2" width="14" height="20" rx="2" />
+                  <line x1="12" y1="18" x2="12.01" y2="18" />
+                </svg>
+                <span>Celular</span>
+              </button>
+            </div>
+
+            {/* Quick theme button accessible in all 4 combinations */}
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={darkMode ? "Alternar para modo claro" : "Alternar para modo escuro"}
+              title={darkMode ? "Modo claro" : "Modo escuro"}
+              className="p-1.5 rounded-lg glina-card border glina-border glina-muted hover:opacity-85 transition-opacity"
+            >
+              {darkMode ? (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <circle cx="12" cy="12" r="5" />
+                  <line x1="12" y1="1" x2="12" y2="3" />
+                  <line x1="12" y1="21" x2="12" y2="23" />
+                  <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                  <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                  <line x1="1" y1="12" x2="3" y2="12" />
+                  <line x1="21" y1="12" x2="23" y2="12" />
+                  <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                  <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+                </svg>
+              ) : (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                </svg>
+              )}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    function MockCompanySite({ isMobile = false }) {
+      const services = [
+        {
+          title: "Cotas e Regulamento",
+          desc: "Consulta clara sobre vigência temporal, janelas de solicitação de resgate e regras documentadas.",
+        },
+        {
+          title: "Taxas Transparentes",
+          desc: "Tabela fictícia em dólares com cálculo determinístico de cotas após desconto operacional.",
+        },
+        {
+          title: "Governança & KYC",
+          desc: "Fluxo documental de teste com rastreabilidade literal e encaminhamento humano em lacunas.",
+        },
+      ];
+
+      return (
+        <div
+          aria-hidden="true"
+          className="h-full w-full overflow-y-auto glina-bg glina-text blur-[1.5px] opacity-85 select-none pointer-events-none flex flex-col"
+        >
+          {/* Mock Header */}
+          <div className={`border-b glina-border glina-card ${isMobile ? "px-4 py-3" : "px-8 py-4"} flex items-center justify-between`}>
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg glina-btn flex items-center justify-center text-xs font-bold">EH</div>
+              <div>
+                <div className="text-sm font-semibold leading-tight">Estrutura Horizonte</div>
+                <div className="text-[10px] glina-muted uppercase tracking-wider">Portal Fictício</div>
+              </div>
+            </div>
+
+            {isMobile ? (
+              <div className="p-1.5 rounded-lg border glina-border glina-muted">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </svg>
+              </div>
+            ) : (
+              <div className="flex items-center gap-6 text-xs glina-muted font-medium">
+                <span>Soluções</span>
+                <span>Regulamentos</span>
+                <span>Taxas</span>
+                <span>Segurança</span>
+                <span className="px-3 py-1.5 rounded-lg glina-btn text-[11px]">Área do Cotista</span>
+              </div>
+            )}
+          </div>
+
+          {/* Mock Hero */}
+          <div className={`max-w-5xl mx-auto w-full flex-1 ${isMobile ? "px-4 py-6 space-y-6" : "px-8 py-12 space-y-10"}`}>
+            <div className={isMobile ? "space-y-3" : "max-w-2xl space-y-4"}>
+              <span className="inline-block px-2.5 py-1 rounded-full text-[11px] font-medium glina-card-2 glina-muted border glina-border">
+                Ambiente demonstrativo · Dados 100% FICTÍCIOS
+              </span>
+              <h2 className={`${isMobile ? "text-2xl" : "text-4xl"} font-semibold tracking-tight leading-tight`}>
+                Governança documental simples para investidores em português.
+              </h2>
+              <p className={`${isMobile ? "text-xs" : "text-sm"} glina-muted leading-relaxed`}>
+                Consulte regulamentos vigentes, histórico de versões e políticas fictícias da Estrutura Horizonte com suporte em tempo real no canto inferior direito.
+              </p>
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <span className="px-4 py-2 rounded-xl glina-btn text-xs font-semibold">Conhecer regulamento</span>
+                <span className="px-4 py-2 rounded-xl glina-card border glina-border text-xs font-medium">Ver taxas fictícias</span>
+              </div>
+            </div>
+
+            {/* 3 Service Cards: 3 cols on Desktop, stacked on Mobile */}
+            <div className={`grid ${isMobile ? "grid-cols-1 gap-3" : "grid-cols-3 gap-5"}`}>
+              {services.map((svc, idx) => (
+                <div key={idx} className="p-4 rounded-2xl glina-card border glina-border space-y-2">
+                  <div className="w-8 h-8 rounded-lg glina-card-2 flex items-center justify-center text-xs font-mono font-semibold glina-muted">
+                    0{idx + 1}
+                  </div>
+                  <div className="text-sm font-semibold">{svc.title}</div>
+                  <p className="text-xs glina-muted leading-relaxed">{svc.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Discreet Institutional Footer */}
+          <div className={`border-t glina-border ${isMobile ? "px-4 py-3 text-[10px]" : "px-8 py-4 text-xs"} glina-muted text-center`}>
+            © 2026 Estrutura Horizonte — Site demonstrativo com regras 100% FICTÍCIAS.
+          </div>
+        </div>
+      );
+    }
+
+    function FloatingWidgetOverlay({
+      isMobile,
+      isOpen,
+      onOpen,
+      onMinimize,
+      onClose,
+      widgetWidth,
+      widgetHeight,
+      accentColor,
+      showWelcomeBubble,
+      onDismissBubble,
+      children,
+    }) {
+      const btnBg = accentColor || "var(--glina-accent)";
+
+      return (
+        <React.Fragment>
+          {/* Welcome bubble ("Olá! Posso ajudar?") 2s after load, hidden when widget opens */}
+          {!isOpen && showWelcomeBubble && (
+            <div className="absolute bottom-[84px] right-5 z-30 animate-bubble">
+              <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl rounded-br-sm glina-card border glina-border shadow-lg text-xs font-medium glina-text">
+                <button type="button" onClick={onOpen} className="text-left hover:opacity-85">
+                  Olá! Posso ajudar?
+                </button>
+                <button
+                  type="button"
+                  onClick={onDismissBubble}
+                  aria-label="Fechar mensagem de boas-vindas"
+                  className="glina-muted hover:opacity-100 text-[11px] leading-none"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 56px circular floating button with notification badge & subtle pulse */}
+          {!isOpen && (
+            <button
+              type="button"
+              onClick={onOpen}
+              aria-label="Abrir chat Lina Compliance"
+              style={{ backgroundColor: btnBg, color: "#ffffff" }}
+              className="absolute bottom-5 right-5 z-30 w-14 h-14 rounded-full shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent animate-widget-pulse"
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+              <span
+                aria-hidden="true"
+                className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white text-[9px] font-bold text-white flex items-center justify-center"
+              >
+                1
+              </span>
+            </button>
+          )}
+
+          {/* Mobile Bottom Sheet (~90% height) vs Desktop Floating Panel (380x560px, 16px radius) */}
+          {isMobile ? (
+            <React.Fragment>
+              {isOpen && (
+                <div
+                  onClick={onClose}
+                  aria-hidden="true"
+                  className="absolute inset-0 z-30 bg-black/35 transition-opacity"
+                />
+              )}
+              <div
+                role="dialog"
+                aria-label="Chat Lina Compliance"
+                aria-hidden={!isOpen}
+                className={`absolute inset-x-0 bottom-0 z-40 h-[90%] rounded-t-[20px] glina-bg border-t glina-border shadow-2xl flex flex-col overflow-hidden transition-transform duration-200 ease-out ${
+                  isOpen ? "translate-y-0 pointer-events-auto" : "translate-y-full pointer-events-none"
+                }`}
+              >
+                {/* Top drag handle */}
+                <div className="pt-2 pb-1 flex justify-center glina-card shrink-0">
+                  <span className="w-10 h-1 rounded-full bg-zinc-400/50" />
+                </div>
+
+                {/* Mobile Sheet Header */}
+                <div className="px-3.5 py-2 border-b glina-border glina-card flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-full glina-bg-2 border glina-border overflow-hidden flex items-center justify-center shrink-0">
+                      <img src="/assets/lina/lina-ola.png" alt="Lina" className="w-8 h-8 object-contain" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold truncate">Lina Compliance</div>
+                      <div className="flex items-center gap-1.5 text-[11px] glina-muted">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                        <span>Online agora</span>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Fechar chat"
+                    className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                </div>
+
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                  {children}
+                </div>
+              </div>
+            </React.Fragment>
+          ) : (
+            <div
+              role="dialog"
+              aria-label="Widget de chat Lina Compliance"
+              aria-hidden={!isOpen}
+              style={{
+                width: `${widgetWidth}px`,
+                height: `${widgetHeight}px`,
+                maxWidth: "calc(100% - 2rem)",
+                maxHeight: "calc(100% - 2.5rem)",
+              }}
+              className={`absolute bottom-5 right-5 z-40 rounded-[16px] glina-bg border glina-border shadow-2xl flex flex-col overflow-hidden origin-bottom-right transition-all duration-200 ease-out ${
+                isOpen
+                  ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
+                  : "opacity-0 scale-90 translate-y-2 pointer-events-none"
+              }`}
+            >
+              {/* Desktop Widget Header */}
+              <div
+                style={accentColor ? { borderTop: `3px solid ${accentColor}` } : undefined}
+                className="px-3.5 py-2.5 border-b glina-border glina-card flex items-center justify-between gap-2 shrink-0"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-full glina-bg-2 border glina-border overflow-hidden flex items-center justify-center shrink-0">
+                    <img src="/assets/lina/lina-ola.png" alt="Lina" className="w-8 h-8 object-contain" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold truncate">Lina Compliance</div>
+                    <div className="flex items-center gap-1.5 text-[11px] glina-muted">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                      <span>Online agora</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onMinimize}
+                    aria-label="Minimizar chat"
+                    title="Minimizar"
+                    className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Fechar chat"
+                    title="Fechar"
+                    className="p-1.5 rounded-lg glina-muted hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                {children}
+              </div>
+            </div>
+          )}
+        </React.Fragment>
+      );
+    }
+
+    function PhoneFrame({ width = 390, height = 844, children }) {
+      return (
+        <div className="flex-1 min-h-0 overflow-auto glina-bg-2 flex items-center justify-center p-4 sm:p-6">
+          <div
+            style={{
+              width: `${width}px`,
+              height: `${height}px`,
+              maxWidth: "100%",
+              maxHeight: "calc(100dvh - 76px)",
+            }}
+            className="relative rounded-[42px] border-[10px] border-zinc-900 dark:border-zinc-800 shadow-2xl glina-bg overflow-hidden flex flex-col shrink-0"
+          >
+            {/* Smartphone status bar + notch */}
+            <div className="relative h-8 px-6 flex items-center justify-between text-[11px] font-semibold glina-bg glina-text shrink-0 select-none z-20">
+              <span>9:41</span>
+              <div
+                aria-hidden="true"
+                className="absolute top-0 left-1/2 -translate-x-1/2 w-[124px] h-[22px] rounded-b-2xl bg-zinc-900 dark:bg-zinc-800 flex items-center justify-center"
+              >
+                <span className="w-10 h-1 rounded-full bg-zinc-700" />
+              </div>
+              <div className="flex items-center gap-1.5 glina-muted">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="2" y="14" width="3" height="7" rx="1" />
+                  <rect x="7" y="10" width="3" height="11" rx="1" />
+                  <rect x="12" y="6" width="3" height="15" rx="1" />
+                  <rect x="17" y="2" width="3" height="19" rx="1" />
+                </svg>
+                <svg width="15" height="12" viewBox="0 0 24 14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <rect x="1" y="2" width="18" height="10" rx="2" />
+                  <rect x="3.5" y="4.5" width="12" height="5" rx="1" fill="currentColor" stroke="none" />
+                  <line x1="22" y1="5" x2="22" y2="9" />
+                </svg>
+              </div>
+            </div>
+
+            {/* Inner viewport for phone content (drawers & bottom sheets stay contained here) */}
+            <div className="relative flex-1 min-h-0 flex overflow-hidden">
+              {children}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 11. ROOT APP COMPONENT (CONFIGURABLE PROPS + 4 PREVIEW MODES)
+    // =========================================================================
+
+    function App({
+      widgetWidth = 380,
+      widgetHeight = 560,
+      mobileWidth = 390,
+      mobileHeight = 844,
+      accentColor = null,
+    }) {
       const [state, dispatch] = useReducer(chatReducer, {
         conversations: INITIAL_CONVERSATIONS,
         activeId: INITIAL_CONVERSATIONS[0]?.id || null,
       });
 
+      const [displayMode, setDisplayMode] = useState(() =>
+        readStoredOption("lina_display_mode", ["fullscreen", "widget"], "fullscreen")
+      );
+      const [deviceMode, setDeviceMode] = useState(() =>
+        readStoredOption("lina_device_mode", ["desktop", "mobile"], "desktop")
+      );
+      const [widgetOpen, setWidgetOpen] = useState(false);
+      const [showWelcomeBubble, setShowWelcomeBubble] = useState(false);
+
       const [viewMode, setViewMode] = useState("chat");
       const [refDate, setRefDate] = useState("2026-10-28");
       const [kycDocs, setKycDocs] = useState(null); // null = usuário não informou o checklist
-      const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
+      const [sidebarOpen, setSidebarOpen] = useState(() =>
+        readStoredOption("lina_device_mode", ["desktop", "mobile"], "desktop") === "desktop" && window.innerWidth >= 768
+      );
       const [isStreaming, setIsStreaming] = useState(false);
       const abortRef = useRef(null);
+
+      // Persist display/device preview modes
+      const handleChangeDisplayMode = (next) => {
+        setDisplayMode(next);
+        saveStoredOption("lina_display_mode", next);
+      };
+
+      const handleChangeDeviceMode = (next) => {
+        setDeviceMode(next);
+        saveStoredOption("lina_device_mode", next);
+        setSidebarOpen(next === "desktop" && window.innerWidth >= 768);
+      };
+
+      // Show welcome bubble 2 seconds after page load
+      useEffect(() => {
+        const timer = setTimeout(() => {
+          setShowWelcomeBubble(true);
+        }, 2000);
+        return () => clearTimeout(timer);
+      }, []);
 
       // Preload all 4 Lina poses so Lina never disappears or flickers during generation
       useEffect(() => {
@@ -1908,16 +2482,55 @@
         await streamAssistantReply(activeConversation.id, prevUserMsg.content, prevUserMsg.attachments || []);
       };
 
-      return (
-        <div className="flex h-dvh overflow-hidden glina-bg glina-text">
+      const isMobile = deviceMode === "mobile";
+      const isWidget = displayMode === "widget";
+
+      const handleOpenWidget = () => {
+        setWidgetOpen(true);
+        setShowWelcomeBubble(false);
+      };
+
+      // Single reusable ChatWindow instance configured for active mode
+      const sharedChat = (
+        <ChatWindow
+          conversation={activeConversation}
+          viewMode={viewMode}
+          onChangeViewMode={setViewMode}
+          refDate={refDate}
+          onChangeRefDate={setRefDate}
+          kycDocs={kycDocs}
+          onChangeKycDocs={setKycDocs}
+          darkMode={darkMode}
+          onToggleTheme={() => setDarkMode((d) => !d)}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((o) => !o)}
+          isStreaming={isStreaming}
+          onSend={handleSend}
+          onStop={handleStop}
+          onEditUserMessage={handleEditUserMessage}
+          onRegenerate={handleRegenerate}
+          onFeedback={(msgId, feedback) =>
+            activeConversation &&
+            dispatch({ type: "SET_FEEDBACK", convId: activeConversation.id, msgId, feedback })
+          }
+          compact={isWidget || isMobile}
+          hideHeader={isWidget}
+          showPoweredBy={isWidget}
+          accentColor={accentColor}
+        />
+      );
+
+      const fullscreenBody = (
+        <React.Fragment>
           <Sidebar
             conversations={state.conversations}
             activeId={state.activeId}
             viewMode={viewMode}
             onChangeViewMode={setViewMode}
             isOpen={sidebarOpen}
+            contained={isMobile}
             onCloseMobile={() => {
-              if (window.innerWidth < 768) setSidebarOpen(false);
+              if (isMobile || window.innerWidth < 768) setSidebarOpen(false);
             }}
             onNewChat={() => {
               handleStop();
@@ -1930,29 +2543,51 @@
             onRenameChat={(id, title) => dispatch({ type: "RENAME_CONVERSATION", id, title })}
             onDeleteChat={(id) => dispatch({ type: "DELETE_CONVERSATION", id })}
           />
+          {sharedChat}
+        </React.Fragment>
+      );
 
-          <ChatWindow
-            conversation={activeConversation}
-            viewMode={viewMode}
-            onChangeViewMode={setViewMode}
-            refDate={refDate}
-            onChangeRefDate={setRefDate}
-            kycDocs={kycDocs}
-            onChangeKycDocs={setKycDocs}
+      const widgetBody = (
+        <div className="relative flex-1 min-h-0 h-full w-full overflow-hidden">
+          <MockCompanySite isMobile={isMobile} />
+          <FloatingWidgetOverlay
+            isMobile={isMobile}
+            isOpen={widgetOpen}
+            onOpen={handleOpenWidget}
+            onMinimize={() => setWidgetOpen(false)}
+            onClose={() => setWidgetOpen(false)}
+            widgetWidth={widgetWidth}
+            widgetHeight={widgetHeight}
+            accentColor={accentColor}
+            showWelcomeBubble={showWelcomeBubble}
+            onDismissBubble={() => setShowWelcomeBubble(false)}
+          >
+            {sharedChat}
+          </FloatingWidgetOverlay>
+        </div>
+      );
+
+      return (
+        <div className="flex flex-col h-dvh overflow-hidden glina-bg glina-text">
+          <PreviewBar
+            displayMode={displayMode}
+            onChangeDisplayMode={handleChangeDisplayMode}
+            deviceMode={deviceMode}
+            onChangeDeviceMode={handleChangeDeviceMode}
             darkMode={darkMode}
             onToggleTheme={() => setDarkMode((d) => !d)}
-            sidebarOpen={sidebarOpen}
-            onToggleSidebar={() => setSidebarOpen((o) => !o)}
-            isStreaming={isStreaming}
-            onSend={handleSend}
-            onStop={handleStop}
-            onEditUserMessage={handleEditUserMessage}
-            onRegenerate={handleRegenerate}
-            onFeedback={(msgId, feedback) =>
-              activeConversation &&
-              dispatch({ type: "SET_FEEDBACK", convId: activeConversation.id, msgId, feedback })
-            }
+            accentColor={accentColor}
           />
+
+          {isMobile ? (
+            <PhoneFrame width={mobileWidth} height={mobileHeight}>
+              {isWidget ? widgetBody : fullscreenBody}
+            </PhoneFrame>
+          ) : (
+            <div className="relative flex flex-1 min-h-0 overflow-hidden">
+              {isWidget ? widgetBody : fullscreenBody}
+            </div>
+          )}
         </div>
       );
     }
