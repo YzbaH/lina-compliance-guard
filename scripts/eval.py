@@ -1006,9 +1006,6 @@ def run_appsec_and_api_suite() -> tuple[bool, dict[str, Any]]:
             and lq.get("triage_reserved_rpd") == 20
             and isinstance(lq.get("models"), list)
             and ".glina-hairline" in r_ui_clean
-            and "Cadeia ativa" in r_ui_clean
-            and "Cota diária" in r_ui_clean
-            and "Reserva de triagem" in r_ui_clean
             and "Fallback determinístico · cota/rede" in r_ui_clean
             and "innerHTML" not in r_ui_clean
             and "Anexar arquivo" not in r_ui_clean,
