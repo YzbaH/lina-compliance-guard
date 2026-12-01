@@ -98,8 +98,15 @@
     .glina-text { color: var(--glina-text); }
     .glina-muted { color: var(--glina-muted); }
     .glina-border { border-color: var(--glina-border); }
+    .glina-hairline { border-color: rgba(44, 41, 36, 0.08); }
+    html.dark .glina-hairline { border-color: rgba(234, 230, 220, 0.08); }
     .glina-btn { background-color: var(--glina-button); color: var(--glina-button-text); }
     .text-accent { color: var(--glina-accent-text); }
+    .glina-dot-ok { background-color: var(--glina-ok); }
+    .glina-dot-warn { background-color: var(--glina-warn); }
+    .glina-dot-danger { background-color: var(--glina-danger); }
+    .glina-dot-accent { background-color: var(--glina-accent); }
+    .glina-text-warn { color: var(--glina-warn); }
 
     @keyframes msgFadeUp {
       from { opacity: 0; transform: translateY(8px); }
@@ -247,10 +254,15 @@
           const data = await res.json();
           const formatted = formatBackendResponse(data);
           fullText = formatted.text;
+          const seg = data.seguranca || {};
           if (onMeta) {
             onMeta({
               sources: formatted.sources,
               linaPose: data.lina_pose || "lina-explicando.png",
+              motorUtilizado: seg.motor_utilizado || null,
+              modeloLlm: seg.modelo_llm || null,
+              cacheHit: Boolean(seg.cache_hit),
+              fallbackReason: seg.fallback_reason || null,
             });
           }
         } else {
@@ -948,6 +960,7 @@
       const [isEditing, setIsEditing] = useState(false);
       const [editText, setEditText] = useState(message.content);
       const [openSourceIdx, setOpenSourceIdx] = useState(null);
+      const [showVerifyDetails, setShowVerifyDetails] = useState(false);
       const copyTimerRef = useRef(null);
 
       useEffect(() => {
@@ -1158,6 +1171,68 @@
                     <div>“{message.sources[openSourceIdx].trecho_literal}”</div>
                   </div>
                 )}
+
+                {/* Borderless typographic verification micro-line (11px, 5px dot, expandable hairline drawer) */}
+                {message.motorUtilizado && (() => {
+                  const motor = message.motorUtilizado;
+                  const meta =
+                    motor === "llm_verified"
+                      ? {
+                          dotClass: "glina-dot-ok",
+                          textClass: "glina-muted",
+                          prefix: "Verificado",
+                          detail: message.modeloLlm || "gemini",
+                        }
+                      : motor === "canonical_cache"
+                        ? {
+                            dotClass: "glina-dot-accent",
+                            textClass: "glina-muted",
+                            prefix: "Cache verificado",
+                            detail: null,
+                          }
+                        : motor === "deterministic_fallback"
+                          ? {
+                              dotClass: "glina-dot-warn",
+                              textClass: "glina-text-warn",
+                              prefix: "Fallback determinístico · cota/rede",
+                              detail: null,
+                            }
+                          : {
+                              dotClass: "bg-[var(--glina-muted)]",
+                              textClass: "glina-muted",
+                              prefix: "Motor determinístico",
+                              detail: null,
+                            };
+
+                  return (
+                    <div className="mt-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowVerifyDetails((v) => !v)}
+                        aria-expanded={showVerifyDetails}
+                        className={`inline-flex items-center gap-1.5 max-w-full min-w-0 text-[11px] leading-tight ${meta.textClass} opacity-85 hover:opacity-100 transition-opacity focus:outline-none focus-visible:underline`}
+                      >
+                        <span className={`w-[5px] h-[5px] rounded-full shrink-0 ${meta.dotClass}`} aria-hidden="true" />
+                        <span className="shrink-0">{meta.prefix}</span>
+                        {meta.detail && (
+                          <React.Fragment>
+                            <span className="shrink-0 opacity-60">·</span>
+                            <span className="font-mono truncate min-w-0">{meta.detail}</span>
+                          </React.Fragment>
+                        )}
+                      </button>
+
+                      {showVerifyDetails && (
+                        <div className="mt-1.5 border-l glina-hairline pl-2.5 text-[11px] font-mono glina-muted space-y-0.5 min-w-0">
+                          <div className="truncate">motor: {motor}</div>
+                          <div className="truncate">modelo: {message.modeloLlm || "—"}</div>
+                          <div>cache: {message.cacheHit ? "hit" : "miss"}</div>
+                          <div className="truncate">fallback_reason: {message.fallbackReason || "—"}</div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </React.Fragment>
             )}
           </div>
@@ -1373,7 +1448,7 @@
       const [evalResult, setEvalResult] = useState(null);
       const [triageResult, setTriageResult] = useState(null);
       const [simResult, setSimResult] = useState(null);
-      const [logsData, setLogsData] = useState({ security_events: [], response_audit_logs: [] });
+      const [logsData, setLogsData] = useState({ security_events: [], response_audit_logs: [], llm_quota: null });
       const [techError, setTechError] = useState(null);
       const [loadingTech, setLoadingTech] = useState(null);
       const copyTimerRef = useRef(null);
@@ -1464,6 +1539,73 @@
                       {techError}
                     </div>
                   )}
+
+                  {/* Minimalist cardless 3-column Health & Quota strip (fed by GET /api/v1/logs llm_quota) */}
+                  {logsData.llm_quota && (() => {
+                    const q = logsData.llm_quota;
+                    const used = Number(q.primary_rpd_used || 0);
+                    const limit = Math.max(1, Number(q.primary_rpd_limit || 1));
+                    const pct = Math.min(100, Math.round((used / limit) * 100));
+                    const barColor =
+                      pct >= 90 ? "var(--glina-danger)" : pct >= 70 ? "var(--glina-warn)" : "var(--glina-ok)";
+                    const chainActive = Boolean(q.api_key_configured) && q.llm_mode !== "deterministic";
+                    const triageStatus = q.triage_reservation_status || "ativa";
+                    const triageDot =
+                      triageStatus === "esgotada"
+                        ? "glina-dot-danger"
+                        : triageStatus === "em_uso"
+                          ? "glina-dot-warn"
+                          : "glina-dot-ok";
+                    const triageLabel =
+                      triageStatus === "esgotada"
+                        ? "esgotada"
+                        : triageStatus === "em_uso"
+                          ? `em uso (${q.triage_used_today || 0})`
+                          : "ativa";
+
+                    return (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 sm:divide-x glina-hairline gap-y-2.5 sm:gap-y-0 border-b glina-hairline pb-3.5 text-[11px]">
+                        <div className="sm:pr-3 min-w-0 space-y-1">
+                          <div className="uppercase tracking-wider glina-muted text-[10px]">Cadeia ativa</div>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`w-[5px] h-[5px] rounded-full shrink-0 ${chainActive ? "glina-dot-ok" : "bg-[var(--glina-muted)]"}`}
+                              aria-hidden="true"
+                            />
+                            <span className="font-mono glina-text truncate" title={(q.chain || []).join(" → ")}>
+                              {(q.chain || []).join(" → ") || "—"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="sm:px-3 min-w-0 space-y-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="uppercase tracking-wider glina-muted text-[10px]">Cota diária</span>
+                            <span className="font-mono tabular-nums glina-text">
+                              {used}/{limit}
+                            </span>
+                          </div>
+                          <div className="h-[2px] w-full rounded-full bg-black/[0.08] dark:bg-white/[0.08] overflow-hidden">
+                            <div
+                              className="h-full transition-all duration-300"
+                              style={{ width: `${pct}%`, backgroundColor: barColor }}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="sm:pl-3 min-w-0 space-y-1">
+                          <div className="uppercase tracking-wider glina-muted text-[10px]">Reserva de triagem</div>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className={`w-[5px] h-[5px] rounded-full shrink-0 ${triageDot}`} aria-hidden="true" />
+                            <span className="font-mono tabular-nums glina-text shrink-0">
+                              {q.triage_reserved_remaining ?? 0}/{q.triage_reserved_rpd ?? 0}
+                            </span>
+                            <span className="glina-muted truncate">· {triageLabel}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
                     <button type="button" disabled={!!loadingTech} onClick={runEvaluate} className="glina-text opacity-80 hover:opacity-100 hover:underline font-medium disabled:opacity-40">
