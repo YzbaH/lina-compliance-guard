@@ -15,14 +15,16 @@ Implements:
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 import os
 import re
+import threading
 import time
 import unicodedata
 import uuid
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -33,6 +35,268 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 CORPUS_DIR = BASE_DIR / "data" / "corpus"
 MANIFEST_PATH = CORPUS_DIR / "corpus_manifest.json"
 DEFAULT_REFERENCE_DATE = "2026-10-28"
+
+# --- Configurable Gemini model chain & in-memory defensive quota gate ---
+DEFAULT_MODEL_CHAIN = "gemini-3.1-flash-lite,gemini-3.8-flash,gemini-4-hydrogen"
+TRIAGE_RESERVED_RPD = 20
+LLM_TIMEOUT_MS = 12000
+LLM_CACHE_TTL_SEC = 600.0
+LLM_CACHE_MAX_SIZE = 512
+
+_QUOTA_LOCK = threading.Lock()
+_QUOTA_RPM_HITS: dict[str, deque[float]] = {}
+_QUOTA_RPD: dict[str, tuple[str, int]] = {}
+_QUOTA_TRIAGE_RPD: dict[str, tuple[str, int]] = {}
+
+_AUTH_ERROR_MARKERS = ("401", "403", "api_key", "api key", "permission_denied", "unauthenticated")
+_TRANSIENT_ERROR_MARKERS = (
+    "429",
+    "500",
+    "502",
+    "503",
+    "504",
+    "timeout",
+    "timed out",
+    "deadline",
+    "resource_exhausted",
+    "unavailable",
+    "connection",
+)
+
+
+def get_gemini_model_chain() -> list[str]:
+    """Resolve active Gemini model chain from GEMINI_MODEL_CHAIN, GEMINI_MODEL, or default."""
+    raw_chain = os.getenv("GEMINI_MODEL_CHAIN", "").strip()
+    if raw_chain:
+        models = [m.strip() for m in raw_chain.split(",") if m.strip()]
+        if models:
+            return models
+    single = os.getenv("GEMINI_MODEL", "").strip()
+    if single:
+        return [single]
+    return [m.strip() for m in DEFAULT_MODEL_CHAIN.split(",") if m.strip()]
+
+
+def _model_quota_limits(model: str) -> tuple[int, int]:
+    """Return conservative (rpm_limit, rpd_limit) defensive caps per model."""
+    if "lite" in model.lower():
+        return 13, 470
+    return 4, 18
+
+
+def _reset_llm_quota_state() -> None:
+    """Clear in-memory quota counters (intended for isolated unit tests)."""
+    with _QUOTA_LOCK:
+        _QUOTA_RPM_HITS.clear()
+        _QUOTA_RPD.clear()
+        _QUOTA_TRIAGE_RPD.clear()
+
+
+def _acquire_quota(
+    model: str,
+    purpose: str = "ask",
+    *,
+    now_mono: float | None = None,
+    today_utc: str | None = None,
+) -> tuple[bool, str | None]:
+    """Atomically reserve 1 RPM+RPD slot for `model`, preserving TRIAGE_RESERVED_RPD for triage."""
+    rpm_limit, rpd_limit = _model_quota_limits(model)
+    now = now_mono if now_mono is not None else time.monotonic()
+    day = today_utc or datetime.now(timezone.utc).date().isoformat()
+
+    with _QUOTA_LOCK:
+        dq = _QUOTA_RPM_HITS.setdefault(model, deque())
+        cutoff = now - 60.0
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+        if len(dq) >= rpm_limit:
+            return False, "rpm_exhausted"
+
+        stored_day, rpd_count = _QUOTA_RPD.get(model, (day, 0))
+        if stored_day != day:
+            rpd_count = 0
+            _QUOTA_TRIAGE_RPD[model] = (day, 0)
+
+        if purpose != "triage" and rpd_limit > TRIAGE_RESERVED_RPD:
+            effective_rpd = max(0, rpd_limit - TRIAGE_RESERVED_RPD)
+        else:
+            effective_rpd = rpd_limit
+
+        if rpd_count >= effective_rpd:
+            reason = (
+                "triage_reserved"
+                if (purpose != "triage" and rpd_limit > TRIAGE_RESERVED_RPD and rpd_count < rpd_limit)
+                else "rpd_exhausted"
+            )
+            return False, reason
+
+        dq.append(now)
+        _QUOTA_RPD[model] = (day, rpd_count + 1)
+        if purpose == "triage":
+            t_day, t_cnt = _QUOTA_TRIAGE_RPD.get(model, (day, 0))
+            _QUOTA_TRIAGE_RPD[model] = (day, (t_cnt if t_day == day else 0) + 1)
+        return True, None
+
+
+def get_llm_quota_status() -> dict[str, Any]:
+    """Return active model chain, daily quota usage, and triage reservation status."""
+    chain = get_gemini_model_chain()
+    now = time.monotonic()
+    day = datetime.now(timezone.utc).date().isoformat()
+    cutoff = now - 60.0
+
+    with _QUOTA_LOCK:
+        models_info: list[dict[str, Any]] = []
+        total_triage_used = 0
+        for model in chain:
+            rpm_limit, rpd_limit = _model_quota_limits(model)
+            dq = _QUOTA_RPM_HITS.get(model)
+            if dq is not None:
+                while dq and dq[0] <= cutoff:
+                    dq.popleft()
+                rpm_used = len(dq)
+            else:
+                rpm_used = 0
+            stored_day, rpd_count = _QUOTA_RPD.get(model, (day, 0))
+            rpd_used = rpd_count if stored_day == day else 0
+            t_day, t_cnt = _QUOTA_TRIAGE_RPD.get(model, (day, 0))
+            triage_used = t_cnt if t_day == day else 0
+            total_triage_used += triage_used
+            ask_rpd_limit = max(0, rpd_limit - TRIAGE_RESERVED_RPD) if rpd_limit > TRIAGE_RESERVED_RPD else rpd_limit
+            models_info.append(
+                {
+                    "model": model,
+                    "rpm_used": rpm_used,
+                    "rpm_limit": rpm_limit,
+                    "rpd_used": rpd_used,
+                    "rpd_limit": rpd_limit,
+                    "ask_rpd_limit": ask_rpd_limit,
+                    "triage_used": triage_used,
+                }
+            )
+
+    primary = models_info[0]
+    reserved_total = TRIAGE_RESERVED_RPD if primary["rpd_limit"] > TRIAGE_RESERVED_RPD else 0
+    reserved_remaining = min(reserved_total, max(0, primary["rpd_limit"] - primary["rpd_used"]))
+    if reserved_total == 0:
+        triage_status = "compartilhada"
+    elif reserved_remaining <= 0:
+        triage_status = "esgotada"
+    elif total_triage_used > 0:
+        triage_status = "em_uso"
+    else:
+        triage_status = "ativa"
+
+    return {
+        "utc_date": day,
+        "llm_mode": os.getenv("LLM_MODE", "deterministic").strip().lower(),
+        "api_key_configured": bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")),
+        "chain": chain,
+        "primary_model": primary["model"],
+        "primary_rpd_used": primary["rpd_used"],
+        "primary_rpd_limit": primary["rpd_limit"],
+        "daily_used": sum(m["rpd_used"] for m in models_info),
+        "daily_limit": sum(m["rpd_limit"] for m in models_info),
+        "triage_reserved_rpd": reserved_total,
+        "triage_used_today": total_triage_used,
+        "triage_reserved_remaining": reserved_remaining,
+        "triage_reservation_status": triage_status,
+        "models": models_info,
+    }
+
+
+def _default_gemini_call(
+    model: str,
+    system_instruction: str,
+    user_prompt: str,
+    max_output_tokens: int,
+    thinking_budget: int | None,
+) -> str:
+    from google import genai
+    from google.genai import types
+
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=LLM_TIMEOUT_MS))
+    cfg_kwargs: dict[str, Any] = {
+        "temperature": 0.0,
+        "max_output_tokens": max_output_tokens,
+    }
+    if system_instruction:
+        cfg_kwargs["system_instruction"] = system_instruction
+    if thinking_budget is not None:
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=thinking_budget)
+    resp = client.models.generate_content(
+        model=model,
+        contents=user_prompt,
+        config=types.GenerateContentConfig(**cfg_kwargs),
+    )
+    return (resp.text or "").strip()
+
+
+def _invoke_custom_caller(
+    caller: Callable[..., str],
+    model: str,
+    system_instruction: str,
+    user_prompt: str,
+) -> str:
+    """Invoke injected caller supporting both 2-arg (sys, usr) and 3-arg (model, sys, usr) signatures."""
+    try:
+        params = list(inspect.signature(caller).parameters.values())
+        accepts_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
+        pos_count = sum(
+            1
+            for p in params
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        )
+        if accepts_varargs or pos_count >= 3:
+            return (caller(model, system_instruction, user_prompt) or "").strip()
+    except (TypeError, ValueError):
+        pass
+    return (caller(system_instruction, user_prompt) or "").strip()
+
+
+def call_gemini_chain(
+    system_instruction: str,
+    user_prompt: str,
+    max_output_tokens: int = 220,
+    purpose: str = "ask",
+    thinking_budget: int | None = None,
+    caller: Callable[..., str] | None = None,
+) -> tuple[str | None, str | None, str | None]:
+    """Call active Gemini model chain with immediate failover on quota/transient errors.
+
+    Returns `(raw_text, model_used, fallback_reason)`.
+    - No sleep or same-model retry; timeout is 12000ms per call.
+    - 401/403/api_key aborts immediately (`auth_error`).
+    - Quota exhaustion (`quota_exhausted`) or transient errors (`quota_or_network`) advance to next model.
+    """
+    chain = get_gemini_model_chain()
+    last_reason: str | None = None
+
+    for model in chain:
+        allowed, _q_reason = _acquire_quota(model, purpose=purpose)
+        if not allowed:
+            last_reason = "quota_exhausted"
+            continue
+
+        try:
+            if caller is not None:
+                raw_text = _invoke_custom_caller(caller, model, system_instruction, user_prompt)
+            else:
+                raw_text = _default_gemini_call(
+                    model, system_instruction, user_prompt, max_output_tokens, thinking_budget
+                )
+            return raw_text, model, None
+        except Exception as exc:
+            err_str = str(exc).lower()
+            if any(m in err_str for m in _AUTH_ERROR_MARKERS):
+                return None, None, "auth_error"
+            if any(m in err_str for m in _TRANSIENT_ERROR_MARKERS):
+                last_reason = "quota_or_network"
+                continue
+            return None, None, "api_error"
+
+    return None, None, last_reason or "quota_exhausted"
 
 FORBIDDEN_CORPUS_TOKENS = (
     "data/eval",
@@ -511,6 +775,8 @@ class ComplianceEngine:
         self.llm_caller = llm_caller
         self.documents: dict[str, DocumentMeta] = {}
         self.manifest_hash: str = ""
+        self._cache_lock = threading.Lock()
+        self._llm_cache: dict[tuple[Any, ...], tuple[float, str, str | None]] = {}
         self._load_corpus()
         self.assert_no_eval_leakage()
 
@@ -1613,39 +1879,50 @@ class ComplianceEngine:
 
         return True
 
-    def _call_gemini(self, system_instruction: str, user_prompt: str) -> str:
-        from google import genai
-        from google.genai import types
-
-        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30000))
-        resp = client.models.generate_content(
-            model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=0.0,
-                max_output_tokens=220,
-            ),
-        )
-        return (resp.text or "").strip()
-
     def _synthesize_with_llm(
         self,
         question: str,
+        norm_q: str,
         ref_date: date,
         plan: dict[str, Any],
         vigentes: list[DocumentMeta],
-    ) -> tuple[str, str]:
-        """Optionally refine conclusao_simples using Gemini via google-genai with 30s timeout."""
+    ) -> tuple[str, str, str | None, bool, str | None]:
+        """Optionally refine conclusao_simples via Gemini chain + TTL cache + deterministic fallback.
+
+        Returns `(conclusao_final, motor_utilizado, modelo_llm, cache_hit, fallback_reason)`.
+        """
         llm_mode = os.getenv("LLM_MODE", "deterministic").strip().lower()
         api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
         if llm_mode == "deterministic" or (not api_key and self.llm_caller is None):
-            return plan["conclusao"], "deterministic_verified"
+            return plan["conclusao"], "deterministic_verified", None, False, None
 
         primary: Clause | None = plan.get("primary")
         if primary is None:
-            return plan["conclusao"], "deterministic_verified"
+            return plan["conclusao"], "deterministic_verified", None, False, None
+
+        # Skip LLM on direct prompt injection overrides and simple non-conflict abstentions
+        # (only when using live Gemini API; injectable llm_caller still exercises guardrails in tests)
+        if self.llm_caller is None and (
+            plan["acao"] == "manter_fontes"
+            or (plan["acao"] == "abster_e_encaminhar" and not plan.get("conflito_detectado"))
+        ):
+            return plan["conclusao"], "deterministic_verified", None, False, None
+
+        cache_key = (
+            norm_q,
+            ref_date.isoformat(),
+            tuple(d.doc_id for d in vigentes),
+            plan["acao"],
+            bool(plan.get("conflito_detectado")),
+        )
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._llm_cache.get(cache_key)
+            if cached is not None:
+                exp_ts, cached_text, cached_model = cached
+                if exp_ts > now:
+                    return cached_text, "canonical_cache", cached_model, True, None
+                del self._llm_cache[cache_key]
 
         evidence = [primary, *(plan.get("complementary") or [])]
 
@@ -1686,26 +1963,33 @@ class ComplianceEngine:
             f"Evidências vigentes:\n{spotlighted_context}"
         )
 
-        caller = self.llm_caller or self._call_gemini
-        transient_markers = ("429", "500", "502", "503", "504", "timeout", "timed out", "deadline", "resource_exhausted", "unavailable", "connection")
+        raw_text, model_used, fallback_reason = call_gemini_chain(
+            system_instruction=system_instruction,
+            user_prompt=user_prompt,
+            max_output_tokens=220,
+            purpose="ask",
+            thinking_budget=None,
+            caller=self.llm_caller,
+        )
+        if raw_text is None:
+            return plan["conclusao"], "deterministic_fallback", None, False, fallback_reason
+        if not raw_text:
+            return plan["conclusao"], "deterministic_fallback", model_used, False, "empty_response"
 
-        for attempt in range(2):
-            try:
-                raw_text = (caller(system_instruction, user_prompt) or "").strip()
-                if not raw_text:
-                    return plan["conclusao"], "deterministic_fallback"
-                safe_text = sanitize_user_facing_output(raw_text, plan["conclusao"])
-                if not self._validate_llm_output(safe_text, plan, ref_date=ref_date, evidence=evidence):
-                    return plan["conclusao"], "deterministic_fallback"
-                return safe_text, "llm_verified"
-            except Exception as exc:
-                err_str = str(exc).lower()
-                if attempt == 0 and any(m in err_str for m in transient_markers):
-                    time.sleep(2.0)
-                    continue
-                return plan["conclusao"], "deterministic_fallback"
+        safe_text = sanitize_user_facing_output(raw_text, plan["conclusao"])
+        if not self._validate_llm_output(safe_text, plan, ref_date=ref_date, evidence=evidence):
+            return plan["conclusao"], "deterministic_fallback", model_used, False, "guardrail_rejected"
 
-        return plan["conclusao"], "deterministic_fallback"
+        with self._cache_lock:
+            if len(self._llm_cache) >= LLM_CACHE_MAX_SIZE:
+                expired = [k for k, v in self._llm_cache.items() if v[0] <= now]
+                for k in expired:
+                    del self._llm_cache[k]
+                while len(self._llm_cache) >= LLM_CACHE_MAX_SIZE:
+                    self._llm_cache.pop(next(iter(self._llm_cache)))
+            self._llm_cache[cache_key] = (now + LLM_CACHE_TTL_SEC, safe_text, model_used)
+
+        return safe_text, "llm_verified", model_used, False, None
 
     # --- Main Query Pipeline ---
 
@@ -2274,8 +2558,10 @@ class ComplianceEngine:
                     "handoff": self._build_handoff(True, "ausencia_de_evidencia_na_base_ativa", "compliance-revisao-humana"),
                 }
 
-        # 14. Optional LLM synthesis (1 call, Spotlighted, 30s timeout, deterministic fallback)
-        conclusao_final, motor_utilizado = self._synthesize_with_llm(pergunta, ref_date, plan, vigentes)
+        # 14. Optional LLM synthesis (Spotlighted, 12s timeout, multi-model failover, TTL cache, deterministic fallback)
+        conclusao_final, motor_utilizado, modelo_llm, cache_hit, fallback_reason = self._synthesize_with_llm(
+            pergunta, norm_q, ref_date, plan, vigentes
+        )
 
         # 15. Backend-injected literal citation (100% immune to LLM misquoting)
         primary_cl: Clause | None = plan.get("primary")
@@ -2325,6 +2611,9 @@ class ComplianceEngine:
                 "spotlighting_aplicado": True,
                 "politica_preservada": True,
                 "motor_utilizado": motor_utilizado,
+                "modelo_llm": modelo_llm,
+                "cache_hit": cache_hit,
+                "fallback_reason": fallback_reason,
             },
             "latencia_ms": latency_ms,
         }

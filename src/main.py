@@ -49,6 +49,7 @@ from src.engine import (
     DEFAULT_REFERENCE_DATE,
     ComplianceEngine,
     SimulationConfig,
+    get_llm_quota_status,
     parse_reference_date,
 )
 from src.security import (
@@ -352,6 +353,7 @@ async def health():
         "corpus_manifest_hash": engine.manifest_hash,
         "active_mode": active_mode,
         "documents_loaded": len(engine.documents),
+        "llm_quota": get_llm_quota_status(),
     }
 
 
@@ -717,7 +719,9 @@ async def simulate_attack(payload: SimulateAttackRequest, request: Request):
 @app.get("/api/v1/logs")
 def get_logs(request: Request, limit: int = Query(default=30, ge=1, le=200)):
     """Public log view redacts user excerpts unless a valid X-Admin-Token header is provided."""
-    return fetch_recent_logs(DB_PATH, limit=limit, redact=not _is_admin(request))
+    data = fetch_recent_logs(DB_PATH, limit=limit, redact=not _is_admin(request))
+    data["llm_quota"] = get_llm_quota_status()
+    return data
 
 
 @app.post("/api/v1/security/triage")
