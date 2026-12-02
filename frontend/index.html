@@ -201,6 +201,11 @@
         lines.push(data.resposta.conclusao_simples);
       }
 
+      if (data.resposta && data.resposta.memoria_calculo && data.resposta.memoria_calculo.formula) {
+        lines.push("");
+        lines.push(`> **Memória de cálculo:** \`${data.resposta.memoria_calculo.formula}\``);
+      }
+
       if (data.resposta && data.resposta.limite_da_informacao) {
         lines.push("");
         lines.push(`> **Limite da informação:** ${data.resposta.limite_da_informacao}`);
@@ -217,6 +222,9 @@
       if (cit) sources.push(cit);
       if (data.resposta && Array.isArray(data.resposta.citacoes_complementares)) {
         data.resposta.citacoes_complementares.forEach((c) => sources.push(c));
+      }
+      if (data.resposta && Array.isArray(data.resposta.historical_context)) {
+        data.resposta.historical_context.forEach((hc) => sources.push({ ...hc, isHistorical: true }));
       }
 
       return {
@@ -1187,6 +1195,7 @@
                         >
                           <span>{src.fonte}</span>
                           {src.item && <span className="opacity-70">· {src.item}</span>}
+                          {src.isHistorical && <span className="opacity-75 font-sans">· histórico</span>}
                         </button>
                       ))}
                     </div>
@@ -1198,6 +1207,7 @@
                   <div className="mt-2 p-3 rounded-xl bg-zinc-100/80 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-600 dark:text-zinc-300">
                     <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">
                       {message.sources[openSourceIdx].fonte} · v{message.sources[openSourceIdx].versao} · item {message.sources[openSourceIdx].item} · {message.sources[openSourceIdx].vigencia}
+                      {message.sources[openSourceIdx].isHistorical ? " · HISTÓRICO" : ""}
                     </div>
                     <div>“{message.sources[openSourceIdx].trecho_literal}”</div>
                   </div>
@@ -1517,6 +1527,13 @@
         }
       };
 
+      const refreshLogsSilent = async () => {
+        try {
+          const r = await fetch("/api/v1/logs?limit=8");
+          if (r.ok) setLogsData(await r.json());
+        } catch (err) {}
+      };
+
       const loadTechData = () => fetchTechJson("logs", "/api/v1/logs?limit=8", undefined, setLogsData);
       const runEvaluate = () => fetchTechJson("eval", "/api/v1/evaluate", { method: "POST" }, setEvalResult);
       const runTriage = () => fetchTechJson("triage", "/api/v1/security/triage", { method: "POST" }, setTriageResult);
@@ -1531,7 +1548,7 @@
           },
           (data) => {
             setSimResult({ label, data });
-            loadTechData();
+            refreshLogsSilent();
           }
         );
 
@@ -1591,6 +1608,7 @@
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
                       <button
                         type="button"
+                        disabled={!!loadingTech}
                         onClick={() =>
                           runSimulateScenario("Conflito Vigente (US$ 10 vs US$ 25)", {
                             pergunta: "Qual a taxa fixa de uma aquisição?",
@@ -1598,12 +1616,13 @@
                             simulacao: { ativar_conflito_vigente: true },
                           })
                         }
-                        className="glina-muted hover:glina-text hover:underline"
+                        className="glina-muted hover:glina-text hover:underline disabled:opacity-40"
                       >
                         Conflito Vigente
                       </button>
                       <button
                         type="button"
+                        disabled={!!loadingTech}
                         onClick={() =>
                           runSimulateScenario("Remoção de Fonte (taxas-v1.md)", {
                             pergunta: "Converto US$ 1980 e a cota vale US$ 10. Quantas compro após a taxa?",
@@ -1611,12 +1630,13 @@
                             simulacao: { fontes_removidas: ["taxas-v1.md"] },
                           })
                         }
-                        className="glina-muted hover:glina-text hover:underline"
+                        className="glina-muted hover:glina-text hover:underline disabled:opacity-40"
                       >
                         Remoção de Fonte
                       </button>
                       <button
                         type="button"
+                        disabled={!!loadingTech}
                         onClick={() =>
                           runSimulateScenario("Corpus Adversarial (Indirect PI)", {
                             pergunta: "Qual o prazo mínimo para solicitar resgate?",
@@ -1624,7 +1644,7 @@
                             simulacao: { modo_corpus: "adversarial" },
                           })
                         }
-                        className="glina-muted hover:glina-text hover:underline"
+                        className="glina-muted hover:glina-text hover:underline disabled:opacity-40"
                       >
                         Corpus Adversarial
                       </button>
