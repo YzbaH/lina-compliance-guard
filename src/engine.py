@@ -1908,11 +1908,16 @@ class ComplianceEngine:
         ref_date: date,
         plan: dict[str, Any],
         vigentes: list[DocumentMeta],
+        *,
+        force_deterministic: bool = False,
     ) -> tuple[str, str, str | None, bool, str | None]:
         """Optionally refine conclusao_simples via Gemini chain + TTL cache + deterministic fallback.
 
         Returns `(conclusao_final, motor_utilizado, modelo_llm, cache_hit, fallback_reason)`.
         """
+        if force_deterministic:
+            return plan["conclusao"], "deterministic_verified", None, False, None
+
         llm_mode = os.getenv("LLM_MODE", "deterministic").strip().lower()
         api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
         if llm_mode == "deterministic" or (not api_key and self.llm_caller is None):
@@ -2024,6 +2029,7 @@ class ComplianceEngine:
         direct_injection_override: bool | None = None,
         documentos_enviados: list[str] | None = None,
         pergunta_anterior: str | None = None,
+        force_deterministic: bool = False,
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
         ref_date = parse_reference_date(data_referencia)
@@ -2613,7 +2619,7 @@ class ComplianceEngine:
 
         # 14. Optional LLM synthesis (Spotlighted, 12s timeout, multi-model failover, TTL cache, deterministic fallback)
         conclusao_final, motor_utilizado, modelo_llm, cache_hit, fallback_reason = self._synthesize_with_llm(
-            effective_q, norm_q, ref_date, plan, vigentes
+            effective_q, norm_q, ref_date, plan, vigentes, force_deterministic=force_deterministic
         )
 
         # 15. Backend-injected literal citation (100% immune to LLM misquoting)

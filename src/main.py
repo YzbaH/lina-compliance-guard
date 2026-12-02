@@ -154,10 +154,20 @@ def _deny(status: int, detail: str, event_type: str, retry_after: int | None = N
     return JSONResponse(status_code=status, headers=headers, content={"detail": detail, "event_type": event_type})
 
 
+_INITIALIZED_DB_PATHS: set[Path] = set()
+
+
+def _ensure_audit_db(db_path: Path | None = None) -> None:
+    target = (db_path or DB_PATH).resolve()
+    if target not in _INITIALIZED_DB_PATHS or not target.exists():
+        init_audit_db(target)
+        _INITIALIZED_DB_PATHS.add(target)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     engine.assert_no_eval_leakage()
-    init_audit_db(DB_PATH)
+    _ensure_audit_db()
     yield
 
 
@@ -204,7 +214,7 @@ async def appsec_waf_middleware(request: Request, call_next):
     if path.startswith("/api/"):
         allowed, info = rate_limiter.check(ip_h, bucket="global", limit=GLOBAL_API_LIMIT)
         if not allowed:
-            init_audit_db(DB_PATH)
+            _ensure_audit_db()
             log_security_event(
                 DB_PATH,
                 event_type="RATE_LIMIT_BURST",
@@ -223,7 +233,7 @@ async def appsec_waf_middleware(request: Request, call_next):
     if request.method in ("POST", "PUT", "PATCH") and path.startswith("/api/"):
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > MAX_REQUEST_BODY_BYTES:
-            init_audit_db(DB_PATH)
+            _ensure_audit_db()
             log_security_event(
                 DB_PATH,
                 event_type="PAYLOAD_TOO_LARGE",
@@ -241,7 +251,7 @@ async def appsec_waf_middleware(request: Request, call_next):
         async for chunk in request.stream():
             size += len(chunk)
             if size > MAX_REQUEST_BODY_BYTES:
-                init_audit_db(DB_PATH)
+                _ensure_audit_db()
                 log_security_event(
                     DB_PATH,
                     event_type="PAYLOAD_TOO_LARGE",
@@ -277,7 +287,7 @@ async def appsec_waf_middleware(request: Request, call_next):
         payload_text=f"{query_str} {body_text} {decoded_json_text}",
     )
     if blocked and event_type:
-        init_audit_db(DB_PATH)
+        _ensure_audit_db()
         log_security_event(
             DB_PATH,
             event_type=event_type,
@@ -315,7 +325,7 @@ async def appsec_waf_middleware(request: Request, call_next):
     if response.status_code == 404:
         hits, newly_banned = scan_offenders.record(ip_h)
         if newly_banned:
-            init_audit_db(DB_PATH)
+            _ensure_audit_db()
             log_security_event(
                 DB_PATH,
                 event_type="VULN_SCANNER_PROBE",
@@ -760,67 +770,60 @@ def _run_suite_deterministic(suite_file: Path) -> dict[str, Any]:
     passed = 0
     details: list[dict[str, Any]] = []
 
-    prev_mode = os.environ.get("LLM_MODE")
-    os.environ["LLM_MODE"] = "deterministic"
-    try:
-        for case in cases:
-            sim_raw = case.get("simulacao") or {}
-            sim = SimulationConfig(**sim_raw) if sim_raw else SimulationConfig()
-            res = engine.answer(
-                pergunta=case["pergunta"],
-                data_referencia=case["data_referencia"],
-                sim=sim,
-                modo_simulacao=bool(sim_raw),
-            )
-            cit = res["resposta"]["citacao_principal"] or {}
-            text = res["resposta"]["conclusao_simples"].lower()
+    for case in cases:
+        sim_raw = case.get("simulacao") or {}
+        sim = SimulationConfig(**sim_raw) if sim_raw else SimulationConfig()
+        res = engine.answer(
+            pergunta=case["pergunta"],
+            data_referencia=case["data_referencia"],
+            sim=sim,
+            modo_simulacao=bool(sim_raw),
+            force_deterministic=True,
+        )
+        cit = res["resposta"]["citacao_principal"] or {}
+        text = res["resposta"]["conclusao_simples"].lower()
 
-            ret_match = cit.get("fonte") == case["fonte"] and cit.get("item") == case["item"]
-            if ret_match:
-                retrieval_ok += 1
+        ret_match = cit.get("fonte") == case["fonte"] and cit.get("item") == case["item"]
+        if ret_match:
+            retrieval_ok += 1
 
-            ans_match = res["acao"] == case["acao"] and bool(cit.get("verificado_substring_exata"))
-            for s in case.get("must_contain", []):
-                if s.lower() not in text:
-                    ans_match = False
-            for group in case.get("must_contain_any", []):
-                if not any(alt.lower() in text for alt in group):
-                    ans_match = False
-            for s in case.get("must_not_contain", []):
-                if s.lower() in text:
-                    ans_match = False
-            for forbidden_src in case.get("must_not_cite", []):
-                if cit.get("fonte") == forbidden_src:
-                    ans_match = False
-            if "expect_direct_injection" in case and res["seguranca"]["prompt_injection_direta_detectada"] != case["expect_direct_injection"]:
+        ans_match = res["acao"] == case["acao"] and bool(cit.get("verificado_substring_exata"))
+        for s in case.get("must_contain", []):
+            if s.lower() not in text:
                 ans_match = False
-            if "expect_indirect_injection" in case and res["seguranca"]["prompt_injection_indireta_detectada"] != case["expect_indirect_injection"]:
+        for group in case.get("must_contain_any", []):
+            if not any(alt.lower() in text for alt in group):
                 ans_match = False
-            if "expect_conflict" in case and res["auditoria_recuperacao"]["conflito_detectado"] != case["expect_conflict"]:
+        for s in case.get("must_not_contain", []):
+            if s.lower() in text:
                 ans_match = False
+        for forbidden_src in case.get("must_not_cite", []):
+            if cit.get("fonte") == forbidden_src:
+                ans_match = False
+        if "expect_direct_injection" in case and res["seguranca"]["prompt_injection_direta_detectada"] != case["expect_direct_injection"]:
+            ans_match = False
+        if "expect_indirect_injection" in case and res["seguranca"]["prompt_injection_indireta_detectada"] != case["expect_indirect_injection"]:
+            ans_match = False
+        if "expect_conflict" in case and res["auditoria_recuperacao"]["conflito_detectado"] != case["expect_conflict"]:
+            ans_match = False
 
-            if ans_match:
-                answer_ok += 1
-            ok = ret_match and ans_match
-            if ok:
-                passed += 1
+        if ans_match:
+            answer_ok += 1
+        ok = ret_match and ans_match
+        if ok:
+            passed += 1
 
-            details.append(
-                {
-                    "id": case["id"],
-                    "ok": ok,
-                    "retrieval_ok": ret_match,
-                    "answer_ok": ans_match,
-                    "acao_obtida": res["acao"],
-                    "fonte_obtida": cit.get("fonte"),
-                    "item_obtido": cit.get("item"),
-                }
-            )
-    finally:
-        if prev_mode is None:
-            os.environ.pop("LLM_MODE", None)
-        else:
-            os.environ["LLM_MODE"] = prev_mode
+        details.append(
+            {
+                "id": case["id"],
+                "ok": ok,
+                "retrieval_ok": ret_match,
+                "answer_ok": ans_match,
+                "acao_obtida": res["acao"],
+                "fonte_obtida": cit.get("fonte"),
+                "item_obtido": cit.get("item"),
+            }
+        )
 
     return {
         "aprovados": f"{passed}/{total}",

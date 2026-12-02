@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -299,57 +300,73 @@ class BruteForceTracker:
         self._attempts.clear()
 
 
-# --- SQLite Audit & Security Event Store (100% parameterized queries, ring-buffer 1000) ---
+# --- SQLite Audit & Security Event Store (100% parameterized queries, WAL + ring-buffer 1000) ---
+
+_DB_WRITE_LOCK = threading.Lock()
+
+
+def _connect_db(db_path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path, timeout=15.0)
+    conn.execute("PRAGMA busy_timeout=5000")
+    return conn
 
 
 def init_audit_db(db_path: Path) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS response_audit_logs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp TEXT NOT NULL,
-                request_id TEXT NOT NULL,
-                endpoint TEXT NOT NULL,
-                ip_hash TEXT NOT NULL,
-                data_referencia TEXT NOT NULL,
-                acao TEXT NOT NULL,
-                fonte TEXT,
-                item TEXT,
-                motor_utilizado TEXT NOT NULL,
-                latencia_ms REAL NOT NULL,
-                hash_sha256 TEXT NOT NULL,
-                pergunta_excerpt TEXT NOT NULL
+    with _DB_WRITE_LOCK:
+        with _connect_db(db_path) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS response_audit_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    endpoint TEXT NOT NULL,
+                    ip_hash TEXT NOT NULL,
+                    data_referencia TEXT NOT NULL,
+                    acao TEXT NOT NULL,
+                    fonte TEXT,
+                    item TEXT,
+                    motor_utilizado TEXT NOT NULL,
+                    latencia_ms REAL NOT NULL,
+                    hash_sha256 TEXT NOT NULL,
+                    pergunta_excerpt TEXT NOT NULL
+                )
+                """
             )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS security_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp TEXT NOT NULL,
-                event_type TEXT NOT NULL,
-                severity TEXT NOT NULL,
-                endpoint TEXT NOT NULL,
-                ip_hash TEXT NOT NULL,
-                rule_triggered TEXT NOT NULL,
-                http_status INTEGER NOT NULL,
-                payload_excerpt TEXT NOT NULL
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS security_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    endpoint TEXT NOT NULL,
+                    ip_hash TEXT NOT NULL,
+                    rule_triggered TEXT NOT NULL,
+                    http_status INTEGER NOT NULL,
+                    payload_excerpt TEXT NOT NULL
+                )
+                """
             )
-            """
-        )
-        conn.commit()
+            conn.commit()
 
 
-def _enforce_ring_buffer(conn: sqlite3.Connection, table_name: str, limit: int = RING_BUFFER_LIMIT) -> None:
+def _enforce_ring_buffer(
+    conn: sqlite3.Connection,
+    table_name: str,
+    lastrowid: int,
+    limit: int = RING_BUFFER_LIMIT,
+) -> None:
     if table_name not in ("response_audit_logs", "security_events"):
         raise ValueError(f"Unsupported table: {table_name}")
-    conn.execute(
-        f"DELETE FROM {table_name} WHERE id NOT IN "
-        f"(SELECT id FROM {table_name} ORDER BY id DESC LIMIT ?)",
-        (limit,),
-    )
+    if lastrowid > limit:
+        conn.execute(
+            f"DELETE FROM {table_name} WHERE id <= ?",
+            (lastrowid - limit,),
+        )
 
 
 def log_response_audit(
@@ -367,31 +384,32 @@ def log_response_audit(
     hash_sha256: str,
     pergunta: str,
 ) -> None:
-    with sqlite3.connect(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO response_audit_logs (
-                timestamp, request_id, endpoint, ip_hash, data_referencia,
-                acao, fonte, item, motor_utilizado, latencia_ms, hash_sha256, pergunta_excerpt
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                utc_now_iso(),
-                request_id,
-                endpoint,
-                ip_h,
-                data_referencia,
-                acao,
-                fonte,
-                item,
-                motor_utilizado,
-                float(latencia_ms),
-                hash_sha256,
-                sanitize_excerpt(pergunta, 140),
-            ),
-        )
-        _enforce_ring_buffer(conn, "response_audit_logs")
-        conn.commit()
+    with _DB_WRITE_LOCK:
+        with _connect_db(db_path) as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO response_audit_logs (
+                    timestamp, request_id, endpoint, ip_hash, data_referencia,
+                    acao, fonte, item, motor_utilizado, latencia_ms, hash_sha256, pergunta_excerpt
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now_iso(),
+                    request_id,
+                    endpoint,
+                    ip_h,
+                    data_referencia,
+                    acao,
+                    fonte,
+                    item,
+                    motor_utilizado,
+                    float(latencia_ms),
+                    hash_sha256,
+                    sanitize_excerpt(pergunta, 140),
+                ),
+            )
+            _enforce_ring_buffer(conn, "response_audit_logs", int(cur.lastrowid or 0))
+            conn.commit()
 
 
 def log_security_event(
@@ -405,33 +423,35 @@ def log_security_event(
     http_status: int,
     payload: str,
 ) -> int:
-    with sqlite3.connect(db_path) as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO security_events (
-                timestamp, event_type, severity, endpoint, ip_hash,
-                rule_triggered, http_status, payload_excerpt
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                utc_now_iso(),
-                event_type,
-                severity,
-                endpoint,
-                ip_h,
-                rule_triggered,
-                int(http_status),
-                sanitize_excerpt(payload, 140),
-            ),
-        )
-        _enforce_ring_buffer(conn, "security_events")
-        conn.commit()
-        return int(cur.lastrowid or 0)
+    with _DB_WRITE_LOCK:
+        with _connect_db(db_path) as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO security_events (
+                    timestamp, event_type, severity, endpoint, ip_hash,
+                    rule_triggered, http_status, payload_excerpt
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now_iso(),
+                    event_type,
+                    severity,
+                    endpoint,
+                    ip_h,
+                    rule_triggered,
+                    int(http_status),
+                    sanitize_excerpt(payload, 140),
+                ),
+            )
+            last_id = int(cur.lastrowid or 0)
+            _enforce_ring_buffer(conn, "security_events", last_id)
+            conn.commit()
+            return last_id
 
 
 def fetch_recent_logs(db_path: Path, limit: int = 30, redact: bool = False) -> dict[str, list[dict[str, Any]]]:
     safe_limit = max(1, min(int(limit), 200))
-    with sqlite3.connect(db_path) as conn:
+    with _connect_db(db_path) as conn:
         conn.row_factory = sqlite3.Row
         audit_rows = [
             dict(r)
