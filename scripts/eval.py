@@ -828,9 +828,9 @@ def run_appsec_and_api_suite() -> tuple[bool, dict[str, Any]]:
         prev_default_call = eng_mod._default_gemini_call
         try:
             os.environ["LLM_MODE"] = "hybrid"
-            os.environ["GEMINI_MODEL_CHAIN"] = "gemini-3.1-flash-lite,gemini-3.8-flash,gemini-4-hydrogen"
+            os.environ["GEMINI_MODEL_CHAIN"] = "gemini-3.1-flash-lite,gemini-2.5-flash,gemini-2.5-flash-lite"
 
-            # 30. Failover on 429 (1st -> 2nd) and 504 (1st & 2nd -> 3rd)
+            # 30. Fast failover on 429/503/404 and immediate fallback on timeout/504 (never stack 3x12s)
             eng_mod._reset_llm_quota_state()
             calls_429: list[str] = []
 
@@ -844,28 +844,45 @@ def run_appsec_and_api_suite() -> tuple[bool, dict[str, Any]]:
                 "Qual a taxa fixa de uma aquisição?", "2026-10-28"
             )
 
-            calls_504: list[str] = []
+            calls_503_404: list[str] = []
 
-            def caller_504(model: str, _s: str, _u: str) -> str:
-                calls_504.append(model)
-                if model in ("gemini-3.1-flash-lite", "gemini-3.8-flash"):
-                    raise RuntimeError("504 DEADLINE_EXCEEDED")
+            def caller_503_404(model: str, _s: str, _u: str) -> str:
+                calls_503_404.append(model)
+                if model == "gemini-3.1-flash-lite":
+                    raise RuntimeError("503 UNAVAILABLE")
+                if model == "gemini-2.5-flash":
+                    raise RuntimeError("404 NOT_FOUND")
                 return "Em 28/10/2026, a taxa fixa fictícia é de US$ 10 por aquisição."
 
-            res_504 = ComplianceEngine(llm_caller=caller_504).answer(
+            res_503_404 = ComplianceEngine(llm_caller=caller_503_404).answer(
+                "Qual a taxa fixa de uma aquisição?", "2026-10-28"
+            )
+
+            calls_timeout: list[str] = []
+
+            def caller_timeout(model: str, _s: str, _u: str) -> str:
+                calls_timeout.append(model)
+                raise RuntimeError("504 DEADLINE_EXCEEDED")
+
+            res_timeout = ComplianceEngine(llm_caller=caller_timeout).answer(
                 "Qual a taxa fixa de uma aquisição?", "2026-10-28"
             )
             record(
-                "quota_failover_429_and_504",
+                "quota_fast_failover_and_timeout_immediate_fallback",
                 res_429["seguranca"]["motor_utilizado"] == "llm_verified"
-                and res_429["seguranca"]["modelo_llm"] == "gemini-3.8-flash"
+                and res_429["seguranca"]["modelo_llm"] == "gemini-2.5-flash"
                 and res_429["seguranca"]["cache_hit"] is False
                 and res_429["seguranca"]["fallback_reason"] is None
-                and calls_429 == ["gemini-3.1-flash-lite", "gemini-3.8-flash"]
-                and res_504["seguranca"]["motor_utilizado"] == "llm_verified"
-                and res_504["seguranca"]["modelo_llm"] == "gemini-4-hydrogen"
-                and calls_504 == ["gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"],
-                f"429={res_429['seguranca'].get('modelo_llm')}/{calls_429}, 504={res_504['seguranca'].get('modelo_llm')}/{calls_504}",
+                and calls_429 == ["gemini-3.1-flash-lite", "gemini-2.5-flash"]
+                and res_503_404["seguranca"]["motor_utilizado"] == "llm_verified"
+                and res_503_404["seguranca"]["modelo_llm"] == "gemini-2.5-flash-lite"
+                and calls_503_404 == ["gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+                and res_timeout["seguranca"]["motor_utilizado"] == "deterministic_fallback"
+                and res_timeout["seguranca"]["fallback_reason"] == "timeout"
+                and calls_timeout == ["gemini-3.1-flash-lite"],
+                f"429={res_429['seguranca'].get('modelo_llm')}/{calls_429}, "
+                f"503_404={res_503_404['seguranca'].get('modelo_llm')}/{calls_503_404}, "
+                f"timeout={res_timeout['seguranca'].get('fallback_reason')}/{calls_timeout}",
             )
 
             # 31. Immediate abort on 401 and on _validate_llm_output rejection (no 2nd model call, no caching failure)

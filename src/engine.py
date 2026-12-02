@@ -8,7 +8,7 @@ Implements:
 - Pre-calculator ConflictResolver (CRAG 3-way routing & source removal detection)
 - DynamicRuleExtractor (zero hardcoded fees/periods) + PT-BR Decimal calculator + KYC checker
 - Calibrated abstention with temporal-aware boundary citations, Lina Rule 1, and human handoff
-- Spotlighting (<documento_ficticio>) + optional Gemini synthesis (gemini-3.1-flash-lite, timeout=30s)
+- Spotlighting (<documento_ficticio>) + optional Gemini synthesis (gemini-3.1-flash-lite, timeout=12s)
   with deterministic fallback and backend-injected literal quotes.
 """
 
@@ -37,7 +37,7 @@ MANIFEST_PATH = CORPUS_DIR / "corpus_manifest.json"
 DEFAULT_REFERENCE_DATE = "2026-10-28"
 
 # --- Configurable Gemini model chain & in-memory defensive quota gate ---
-DEFAULT_MODEL_CHAIN = "gemini-3.1-flash-lite,gemini-3.8-flash,gemini-4-hydrogen"
+DEFAULT_MODEL_CHAIN = "gemini-3.1-flash-lite"
 TRIAGE_RESERVED_RPD = 20
 LLM_TIMEOUT_MS = 12000
 LLM_CACHE_TTL_SEC = 600.0
@@ -49,18 +49,15 @@ _QUOTA_RPD: dict[str, tuple[str, int]] = {}
 _QUOTA_TRIAGE_RPD: dict[str, tuple[str, int]] = {}
 
 _AUTH_ERROR_MARKERS = ("401", "403", "api_key", "api key", "permission_denied", "unauthenticated")
-_TRANSIENT_ERROR_MARKERS = (
+_TIMEOUT_ERROR_MARKERS = ("timeout", "timed out", "deadline", "504")
+_FAST_FAILOVER_MARKERS = (
     "429",
-    "500",
-    "502",
-    "503",
-    "504",
-    "timeout",
-    "timed out",
-    "deadline",
     "resource_exhausted",
+    "503",
     "unavailable",
-    "connection",
+    "404",
+    "not_found",
+    "quota_exhausted",
 )
 
 
@@ -268,7 +265,8 @@ def call_gemini_chain(
     Returns `(raw_text, model_used, fallback_reason)`.
     - No sleep or same-model retry; timeout is 12000ms per call.
     - 401/403/api_key aborts immediately (`auth_error`).
-    - Quota exhaustion (`quota_exhausted`) or transient errors (`quota_or_network`) advance to next model.
+    - Timeout/deadline returns immediate fallback (`timeout`) to avoid stacking multi-model latency.
+    - Quota exhaustion (`quota_exhausted`) or fast errors (429/503/404/not_found) advance to next model.
     """
     chain = get_gemini_model_chain()
     last_reason: str | None = None
@@ -291,7 +289,9 @@ def call_gemini_chain(
             err_str = str(exc).lower()
             if any(m in err_str for m in _AUTH_ERROR_MARKERS):
                 return None, None, "auth_error"
-            if any(m in err_str for m in _TRANSIENT_ERROR_MARKERS):
+            if any(m in err_str for m in _TIMEOUT_ERROR_MARKERS):
+                return None, None, "timeout"
+            if any(m in err_str for m in _FAST_FAILOVER_MARKERS):
                 last_reason = "quota_or_network"
                 continue
             return None, None, "api_error"
@@ -2072,7 +2072,7 @@ class ComplianceEngine:
             user_prompt=user_prompt,
             max_output_tokens=220,
             purpose="ask",
-            thinking_budget=None,
+            thinking_budget=0,
             caller=self.llm_caller,
         )
         if raw_text is None:
