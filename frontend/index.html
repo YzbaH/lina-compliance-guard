@@ -235,12 +235,42 @@
       { key: "declaracao_origem_recursos", label: "Declaração de origem dos recursos" },
     ];
 
-    async function sendMessage({ prompt, refDate, kycDocs, signal, onChunk, onMeta }) {
+    function getValidPreviousQuestion(messages) {
+      if (!Array.isArray(messages) || messages.length < 2) return null;
+      let lastAiIdx = -1;
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === "assistant") {
+          lastAiIdx = i;
+          break;
+        }
+      }
+      if (lastAiIdx <= 0) return null;
+      const lastAssistantMsg = messages[lastAiIdx];
+      if (
+        lastAssistantMsg.acao !== "responder" ||
+        !Array.isArray(lastAssistantMsg.sources) ||
+        lastAssistantMsg.sources.length === 0
+      ) {
+        return null;
+      }
+      for (let i = lastAiIdx - 1; i >= 0; i--) {
+        if (messages[i].role === "user") {
+          const text = (messages[i].content || "").trim();
+          return text.length >= 2 ? text.slice(0, 400) : null;
+        }
+      }
+      return null;
+    }
+
+    async function sendMessage({ prompt, refDate, kycDocs, previousQuestion = null, signal, onChunk, onMeta }) {
       let fullText = "";
       // Nomes de anexos não entram na pergunta: o backend não lê arquivos e isso só poluiria a busca
       const perguntaPayload = `${prompt}`.trim();
       const reqBody = { pergunta: perguntaPayload, data_referencia: refDate || "2026-10-28" };
       if (Array.isArray(kycDocs)) reqBody.documentos_enviados = kycDocs;
+      if (typeof previousQuestion === "string" && previousQuestion.trim().length >= 2) {
+        reqBody.pergunta_anterior = previousQuestion.trim().slice(0, 400);
+      }
 
       try {
         const res = await fetch("/api/v1/ask", {
@@ -257,6 +287,7 @@
           const seg = data.seguranca || {};
           if (onMeta) {
             onMeta({
+              acao: data.acao || null,
               sources: formatted.sources,
               linaPose: data.lina_pose || "lina-explicando.png",
               motorUtilizado: seg.motor_utilizado || null,
@@ -2766,7 +2797,7 @@
       const activeConversation =
         state.conversations.find((c) => c.id === state.activeId) || null;
 
-      const streamAssistantReply = async (convId, prompt, attachments, overrideDate = null) => {
+      const streamAssistantReply = async (convId, prompt, attachments, overrideDate = null, previousQuestion = null) => {
         const aiMsgId = "m-" + (Date.now() + 1);
         dispatch({
           type: "ADD_MESSAGE",
@@ -2789,6 +2820,7 @@
             prompt,
             refDate: overrideDate || refDate,
             kycDocs,
+            previousQuestion,
             signal: controller.signal,
             onChunk: (chunk) => {
               dispatch({ type: "APPEND_TO_MESSAGE", convId, msgId: aiMsgId, chunk });
@@ -2816,6 +2848,7 @@
 
       const handleSend = async (prompt, attachments = [], overrideDate = null) => {
         let targetId = state.activeId;
+        const previousQuestion = activeConversation ? getValidPreviousQuestion(activeConversation.messages) : null;
         if (!targetId) {
           targetId = "conv-" + Date.now();
           dispatch({ type: "CREATE_CONVERSATION", id: targetId });
@@ -2828,7 +2861,7 @@
           createdAt: Date.now(),
         };
         dispatch({ type: "ADD_MESSAGE", convId: targetId, message: userMsg });
-        await streamAssistantReply(targetId, prompt, attachments, overrideDate);
+        await streamAssistantReply(targetId, prompt, attachments, overrideDate, previousQuestion);
       };
 
       const handleStop = () => {
@@ -2840,13 +2873,16 @@
 
       const handleEditUserMessage = async (msgId, newContent) => {
         if (!activeConversation || isStreaming) return;
+        const editIdx = activeConversation.messages.findIndex((m) => m.id === msgId);
+        const previousQuestion =
+          editIdx > 0 ? getValidPreviousQuestion(activeConversation.messages.slice(0, editIdx)) : null;
         dispatch({
           type: "TRUNCATE_FROM_MESSAGE",
           convId: activeConversation.id,
           msgId,
           newContent,
         });
-        await streamAssistantReply(activeConversation.id, newContent, []);
+        await streamAssistantReply(activeConversation.id, newContent, [], null, previousQuestion);
       };
 
       const handleRegenerate = async (aiMsgId) => {
@@ -2854,11 +2890,26 @@
         const msgs = activeConversation.messages;
         const idx = msgs.findIndex((m) => m.id === aiMsgId);
         if (idx <= 0) return;
-        const prevUserMsg = [...msgs.slice(0, idx)].reverse().find((m) => m.role === "user");
-        if (!prevUserMsg) return;
+        let prevUserIdx = -1;
+        for (let i = idx - 1; i >= 0; i--) {
+          if (msgs[i].role === "user") {
+            prevUserIdx = i;
+            break;
+          }
+        }
+        if (prevUserIdx === -1) return;
+        const prevUserMsg = msgs[prevUserIdx];
+        const previousQuestion =
+          prevUserIdx > 0 ? getValidPreviousQuestion(msgs.slice(0, prevUserIdx)) : null;
 
         dispatch({ type: "REMOVE_AFTER_MESSAGE", convId: activeConversation.id, msgId: aiMsgId });
-        await streamAssistantReply(activeConversation.id, prevUserMsg.content, prevUserMsg.attachments || []);
+        await streamAssistantReply(
+          activeConversation.id,
+          prevUserMsg.content,
+          prevUserMsg.attachments || [],
+          null,
+          previousQuestion
+        );
       };
 
       const isMobile = deviceMode === "mobile";
