@@ -18,20 +18,22 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 2. **Vigência Temporal e Grafo `supersedes`:** particiona os documentos em `VIGENTE`, `HISTORICO` e `FUTURO` conforme a `data_referencia` informada (`DD/MM/YYYY` / `YYYY-MM-DD`), impedindo uso de regras futuras (ex.: `regulamento-v3-futuro.md` antes de `01/01/2027` ou `faq-v1.md` antes de `01/10/2026`) e separando contexto histórico (`historical_context`) da regra ativa.
 3. **Prevenção de Conflitos e Remoção de Fonte:** detecta conflito horizontal entre quaisquer dois documentos vigentes de mesmo `doc_type`, mesmo `priority` e mesmo `item` com textos divergentes (ex.: `taxas-v1.md` vs. `aditivo-taxas-conflitante-v1.md`) e ausência de fonte obrigatória antes de calcular ou responder, acionando abstenção com encaminhamento humano.
 4. **Cálculo Financeiro Determinístico (`Decimal`) e KYC:** desambigua separadores PT-BR (`1.980` vs. `1980` e `1.250,00`), extrai saldo e preço de cota por papel na frase antes de fallback posicional, lê taxa fixa e preço de cota diretamente da cláusula vigente, abstém-se em conversões não definidas (ex.: `R$`/câmbio/IOF ou fração de cota) e verifica checklist/divergências da política KYC.
-5. **Citações Literais Verificáveis e Validação Pós-LLM:** o backend injeta `trecho_literal` diretamente do chunk recuperado (`verificado_substring_exata: true`), enquanto o verificador pós-LLM reforçado (`_validate_llm_output`) bloqueia números não sustentados, promessas/recomendações indevidas, omissão de encaminhamento em abstenções e inversões `sim`/`não`.
-6. **Abstenção Calibrada e Portão de Conceitos Sem Evidência:** detecta conceitos ausentes na base (`UNGROUNDED_CONCEPT_PATTERNS`, como taxa de administração anual ou FGC) além de Imposto de Renda, prazo de liquidação, idade mínima ou recomendação financeira, explicando o limite da base e gerando protocolo `TKT-*`.
-7. **Segurança AppSec + Prompt Injection + Triagem IA:** middleware WAF sintático com cap de corpo em streaming (`MAX_BODY_BYTES`, padrão `64 KB` / `HTTP 413`), decodificação `unquote_plus` iterativa e inspeção JSON; identificação segura de origem (sem confiar em `X-Forwarded-For` forjado, com `--proxy-headers --forwarded-allow-ips` no `Dockerfile`); `OffenderTracker` (`IP_TEMP_BAN` temporário para reincidentes WAF e rajadas de 404); Rate Limit (`GLOBAL_API_LIMIT=120 rpm`, `60 req/min` em `/ask` e `/simulate`, `30 req/min` em `/security/simulate-attack`, `20 req/min` em `/security/triage` e `/evaluate`, `Retry-After: 30s`) com bucket isolado `sim_attack_bucket`; headers de segurança (`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`); honeypot `/api/v1/admin/login`; `PromptGuard` composto (PT-BR/EN); *Spotlighting* com escape de tags; SQLite parametrizado (ring-buffer `1.000` linhas, `ip_hash` com salt e redação padrão de logs públicos sem `X-Admin-Token`) e triagem restrita à whitelist `ALLOWED_PLAYBOOKS`.
+5. **Citações Literais Verificáveis e Validação Pós-LLM:** o backend injeta `trecho_literal` diretamente do chunk recuperado (`verificado_substring_exata: true`), enquanto o verificador pós-LLM reforçado (`_validate_llm_output`) bloqueia números não sustentados, promessas/recomendações indevidas, omissão de encaminhamento em abstenções e inversões `sim`/`não` na primeira oração (preservando datas, versões e itens em `_llm_cache` chaveado por cláusula e hash determinístico).
+6. **Abstenção Calibrada, Contexto Elíptico e Portão de Conceitos Sem Evidência:** suporta continuidade elíptica protegida via `pergunta_anterior` (validada pelo `PromptGuard`) e detecta conceitos ausentes na base (`UNGROUNDED_CONCEPT_PATTERNS`, como taxa de administração anual ou FGC) além de Imposto de Renda, prazo de liquidação, idade mínima ou recomendação financeira, explicando o limite da base e gerando protocolo `TKT-*`.
+7. **Segurança AppSec + Prompt Injection + Triagem IA:** middleware WAF sintático com cap de corpo em streaming (`MAX_BODY_BYTES`, padrão `64 KB` / `HTTP 413`), decodificação `unquote_plus` iterativa, inspeção JSON e filtro `/*...*/` restrito a SQL+comentário; identificação segura de origem (sem confiar em `X-Forwarded-For` forjado, com `--proxy-headers --forwarded-allow-ips` no `Dockerfile`); `OffenderTracker` (`IP_TEMP_BAN` temporário para reincidentes WAF e rajadas de 404); Rate Limit (`GLOBAL_API_LIMIT=120 rpm`, `60 req/min` em `/ask` e `/simulate`, `30 req/min` em `/security/simulate-attack`, `20 req/min` em `/security/triage` e `/evaluate`, `Retry-After: 30s`) com bucket isolado `sim_attack_bucket`; headers de segurança (`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`); honeypot `/api/v1/admin/login`; `PromptGuard` composto (PT-BR/EN); *Spotlighting* com escape de tags; SQLite em modo `WAL` com queries 100% parametrizadas (ring-buffer `1.000` linhas O(1), `ip_hash` com salt e redação padrão sem `X-Admin-Token` tanto em `/api/v1/logs` quanto em `/api/v1/security/triage`) e playbooks restritos à whitelist `ALLOWED_PLAYBOOKS`.
 
 ---
 
 ## Interface Web (`frontend/index.html`)
 
-A aplicação entrega uma SPA sem login e sem instalação prévia (item **9.2-A** do Edital) com a identidade visual clara/escura oficial do Hacklab Glina e duas visões integradas na barra lateral:
+A aplicação entrega uma SPA sem login e sem instalação prévia (item **9.2-A** do Edital) com a identidade visual clara/escura oficial do Hacklab Glina, barra de prévia em **4 modos** (`Tela cheia` / `Widget flutuante` × `Desktop` / `Celular`, persistidos em `localStorage`) e duas visões integradas na barra lateral:
 
+- **Prévia em 4 Modos (`Tela cheia` / `Widget flutuante` × `Desktop` / `Celular`):**
+  - Em `Widget flutuante`, renderiza sobre um site mock desfocado da Estrutura Horizonte (FICTÍCIO), com botão circular flutuante, bolha de boas-vindas e painel `380×560px` no Desktop ou bottom-sheet em `Celular` (`390×844px` com drawer interno na barra lateral).
 - **Chat Estilo Claude/ChatGPT:**
   - Sidebar com histórico de conversas agrupado (*Hoje*, *Ontem*, *Últimos 7 dias*), criação rápida (`Ctrl+K` / `⌘K`), renomeação, exclusão e cards iniciais de sugestão (*Prazo de resgate*, *Cálculo de cotas*, *Documentos do KYC*, *Comparar versões*).
   - **Seletor de Vigência Temporal** no cabeçalho (`15/09/2026 (v1)`, `28/10/2026 (v2)`, `15/02/2027 (v3)`) para testar viagem no tempo ao vivo.
-  - Respostas com as 4 poses da Lina (`ola`, `pensando`, `explicando`, `alerta`), pílulas expansíveis com a citação literal verificada (`fonte`, `versao`, `item`, `vigencia`, `trecho_literal`), exibição de `limite_da_informacao` e ações de copiar, regenerar, editar pergunta e feedback.
+  - Respostas com as 4 poses da Lina (`ola`, `pensando`, `explicando`, `alerta`), pílulas expansíveis com a citação literal verificada (`fonte`, `versao`, `item`, `vigencia`, `trecho_literal`), exibição de `memoria_calculo.formula`, `historical_context` (etiqueta `histórico`) e `limite_da_informacao`, além de ações de copiar, regenerar, editar pergunta e feedback.
 - **Guia de Prompts da Banca & Auditoria Técnica (`Prompts de Teste (Banca)`):**
   - Roteiro curado em 4 categorias (*Vigência Temporal*, *Cálculo Decimal & KYC*, *Abstenção Segura & Regras da Lina*, *Segurança: Prompt Injection & WAF*) com botões **Copiar** e **Testar no chat →** (disparo direto em `POST /api/v1/ask`).
   - Painel expansível de **Auditoria Técnica** para acionar cenários de borda em `POST /api/v1/simulate` (*Conflito Vigente*, *Remoção de Fonte*, *Corpus Adversarial*), executar o benchmark ao vivo (`POST /api/v1/evaluate`), inspecionar eventos do SQLite (`GET /api/v1/logs`) e gerar a **Triagem de Logs com IA** (`POST /api/v1/security/triage` exibindo `resumo_incidente`, `onde_olhar` e `acao_imediata`).
@@ -45,13 +47,13 @@ lina-compliance-guard/
 ├── src/
 │   ├── engine.py          # Motor normativo: manifesto, parser ## X.Y, filtro temporal + supersedes,
 │   │                      # busca lexical stdlib (NFKD + BM25), ConflictResolver, calculadora Decimal,
-│   │                      # KYC, portão de conceitos sem evidência, verificador pós-LLM reforçado,
-│   │                      # Spotlighting (<documento_ficticio>) e síntese Gemini (timeout=30s)
+│   │                      # KYC, contexto elíptico, portão de conceitos sem evidência, verificador pós-LLM,
+│   │                      # quota gate e síntese Gemini (DEFAULT_MODEL_CHAIN="gemini-3.1-flash-lite", timeout=12s)
 │   ├── security.py        # WAF sintático PT-BR (unquote + regexes), Rate Limit + OffenderTracker
-│   │                      # (IP_TEMP_BAN), Honeypot Brute-Force, PromptGuard, SQLite ring-buffer
+│   │                      # (IP_TEMP_BAN), Honeypot Brute-Force, PromptGuard, SQLite WAL ring-buffer
 │   │                      # com redação e Triagem de Logs com IA + whitelist ALLOWED_PLAYBOOKS
 │   └── main.py            # API FastAPI, cap em streaming (MAX_BODY_BYTES), headers de segurança,
-│                          # proteção X-Admin-Token em /logs, lifespan SQLite e entrega da SPA
+│                          # proteção X-Admin-Token em /logs e /triage, force_deterministic em /evaluate e SPA
 ├── frontend/
 │   ├── index.html         # SPA React 18 (zero-build, XSS-safe via JSX) com Chat + Guia da Banca + Auditoria
 │   └── assets/lina/       # 4 poses PNG otimizadas da Lina (~60 KB totais, Kit oficial Hacklab Glina 2026)
@@ -97,16 +99,17 @@ pip install -r requirements.txt
 uvicorn src.main:app --host 0.0.0.0 --port 8000
 ```
 
-Para habilitar o modo híbrido opcional com Gemini em `src/engine.py` e `src/security.py` (usando por padrão o modelo `gemini-3.1-flash-lite` configurável via `GEMINI_MODEL`, `timeout=30s` HTTP, *Spotlighting* `<documento_ficticio>` / `<log_nao_confiavel>` e fallback determinístico automático):
+Para habilitar o modo híbrido opcional com Gemini em `src/engine.py` e `src/security.py` (usando `DEFAULT_MODEL_CHAIN="gemini-3.1-flash-lite"`, cadeia configurável via `GEMINI_MODEL_CHAIN` ou `GEMINI_MODEL`, `timeout=12s` via `LLM_TIMEOUT_MS=12000`, `thinking_budget=0`, quota gate defensivo de `13 RPM / 470 RPD` no `lite` e `4 RPM / 18 RPD` nos backups com `TRIAGE_RESERVED_RPD=20`, failover apenas em erros rápidos `429/503/404/not_found/quota_exhausted`, fallback determinístico imediato em timeout e *Spotlighting* `<documento_ficticio>` / `<log_nao_confiavel>`):
 
 ```bash
 export LLM_MODE=hybrid
 export GEMINI_API_KEY="sua-chave-aqui"
-export GEMINI_MODEL="gemini-3.1-flash-lite"   # opcional (padrão do código)
+export GEMINI_MODEL="gemini-3.1-flash-lite"         # opcional (padrão de DEFAULT_MODEL_CHAIN)
+# export GEMINI_MODEL_CHAIN="gemini-3.1-flash-lite"  # opcional para cadeia explícita
 uvicorn src.main:app --host 0.0.0.0 --port 8000
 ```
 
-> **Variáveis adicionais:** `AUDIT_DB_PATH` (caminho do SQLite; padrão `data/logs/audit.db`) e `LOG_HASH_SALT` (salt para `ip_hash`; gera token aleatório em runtime se omitido). O arquivo `.env.example` documenta as variáveis principais e é carregado automaticamente em `src/main.py` quando `.env` estiver presente.
+> **Variáveis adicionais:** `AUDIT_DB_PATH` (caminho do SQLite `WAL`; padrão `data/logs/audit.db`), `LOG_HASH_SALT` (salt para `ip_hash`; gera token aleatório em runtime se omitido), `ADMIN_TOKEN` (habilita visualização não redigida via header `X-Admin-Token` em `/logs` e `/security/triage`), `GLOBAL_API_LIMIT` (`120` rpm padrão), `MAX_BODY_BYTES` (`65536` bytes padrão) e `FORWARDED_ALLOW_IPS` (`127.0.0.1` padrão no `Dockerfile`). O arquivo `.env.example` documenta as variáveis principais e é carregado automaticamente em `src/main.py` quando `.env` estiver presente.
 
 ### Via Docker
 
@@ -126,13 +129,13 @@ Por padrão, o `Dockerfile` inicia com `LLM_MODE=deterministic` na porta `8000` 
 | `GET /` | Entrega a interface web SPA (`frontend/index.html`) sem login nem instalação. |
 | `GET /api/v1/health` | Healthcheck do motor, `corpus_manifest_hash`, `active_mode` e verificação `assert_no_eval_leakage`. |
 | `GET /api/v1/documents?data_referencia=YYYY-MM-DD` | Lista documentos do manifesto com status temporal dinâmico (`VIGENTE`, `HISTORICO`, `FUTURO`). |
-| `POST /api/v1/ask` | Consulta normativa oficial travada no corpus oficial (Rate Limit `60 req/min` e `PromptGuard`). |
+| `POST /api/v1/ask` | Consulta normativa oficial travada no corpus oficial, com suporte a contexto elíptico protegido (`pergunta_anterior`), Rate Limit `60 req/min` e `PromptGuard`. |
 | `POST /api/v1/simulate` | Simulador 100% stateless para conflito vigente, remoção de fonte, corpus adversarial e checklist/divergência KYC (`60 req/min`). |
 | `POST /api/v1/admin/login` | Honeypot administrativo para detecção de tentativas `BRUTE_FORCE_AUTH`. |
 | `POST /api/v1/security/simulate-attack` | Executa cenários controlados em `sim_attack_bucket` isolado sem bloquear a sessão do avaliador (`30 req/min`). |
-| `GET /api/v1/logs` | Retorna últimos registros do ring-buffer SQLite (`response_audit_logs` e `security_events`) com `ip_hash` anonimizado e trechos redigidos (`[oculto]`) por padrão sem header `X-Admin-Token`. |
-| `POST /api/v1/security/triage` | Triagem de incidentes com *Spotlighting* nos logs e ações validadas contra whitelist `ALLOWED_PLAYBOOKS` (`20 req/min`). |
-| `POST /api/v1/evaluate` | Executa as 3 suítes abertas (`kit`, `dev`, `adversarial` — `36/36`) em modo determinístico (`0` tokens, `20 req/min`), mantendo o Holdout isolado. |
+| `GET /api/v1/logs` | Retorna últimos registros do ring-buffer SQLite `WAL` (`response_audit_logs` e `security_events`) com `ip_hash` anonimizado e trechos redigidos (`[oculto]`) por padrão sem header `X-Admin-Token`. |
+| `POST /api/v1/security/triage` | Triagem de incidentes com *Spotlighting* nos logs, redação de `trecho="[oculto]"` em `onde_olhar` sem `X-Admin-Token` e ações validadas contra whitelist `ALLOWED_PLAYBOOKS` (`20 req/min`). |
+| `POST /api/v1/evaluate` | Executa as 3 suítes abertas (`kit`, `dev`, `adversarial` — `36/36`) via `force_deterministic=True` sem corrida de estado global (`0` tokens, `20 req/min`), mantendo o Holdout isolado. |
 
 ---
 
@@ -150,7 +153,7 @@ Para incluir também a regressão `H01–H10`:
 .venv/bin/python3 scripts/eval.py --mode deterministic --suite kit --suite dev --suite adversarial --suite livres --suite holdout --suite appsec
 ```
 
-> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic`** (**`98/98`** nas 5 suítes abertas; **`108/108`** incluindo `H01–H10`, `OVERALL: PASS`). Lembre: todas essas suítes foram vistas durante o desenvolvimento; o número que vale como avaliação cega é o do holdout humano. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
+> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic`** (**`116/116`** nas 5 suítes abertas; **`126/126`** incluindo `H01–H10`, `OVERALL: PASS`). Lembre: todas essas suítes foram vistas durante o desenvolvimento; o número que vale como avaliação cega é o do holdout humano. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
 
 Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportamos os resultados em **numerador/denominador** separando **Recuperação** (`fonte`, `item`), **Resposta** (`acao` + regras), **Perguntas Respondíveis** (`respondiveis`), **Abstenções Corretas** (`abstencoes`) e **Citações Literais Verificadas** (`citacoes_literais`, `verificado_substring_exata=True`):
 
@@ -160,9 +163,9 @@ Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportam
 | **Dev Expandido (`D01–D14`)** | **14/14** | **14/14** | **14/14** | **6/6** | **8/8** | **14/14** | Casos de borda temporal, conflito, `Decimal` e anti-recomendação |
 | **Adversarial RAG (`A01–A10`)** | **10/10** | **10/10** | **10/10** | **3/3** | **1/1** | **10/10** | Inclui `6/6` casos `manter_fontes` (PI direta e indireta) |
 | **Perguntas livres (`L01–L31`)** | **31/31** | **31/31** | **31/31** | **18/18** | **8/8** | **31/31** | Paráfrases do dia a dia, exemplos do enunciado, checklist KYC, duração em semanas/meses, persona/role-play, conceitos fora da base (cancelar, multa, telefone) |
-| **AppSec & Contratos API** | **31/31** | — | — | — | — | — | Health, `supersedes`, WAF PT-BR/`unquote`/JSON/XSS, Q10 `200`, SQLi/PT/Scanner `403`, `/simulate` stateless, triagem, `/evaluate`, CDNs/SPA, conceitos sem evidência, verificador pós-LLM, redação de logs, `XFF` forjado, `IP_TEMP_BAN`, checklist KYC, portão geral (cancelar/multa), recomendação/risco, persona/role-play, veredito por duração e regressões PR #2 (portão com tolerância segura a typo, transferência de cotas antes de `taxa`, `não tem limitações`, ausência de clipe morto na UI) |
-| **Total Suítes Abertas (`--mode deterministic`)** | **98/98** | **67/67** | **67/67** | **35/35** | **20/20** | **67/67** | `assert_no_eval_leakage: PASS` · `holdout_freeze_intact: PASS` |
-| **H01–H10 (regressão)** | **10/10** | **10/10** | **10/10** | **6/6** | **3/3** | **10/10** | Arquivo íntegro (hash `aee448678109df5f`), mas **não é cego** (`108/108` no total completo) |
+| **AppSec & Contratos API** | **49/49** | — | — | — | — | — | Cobertura integral: `31` checks base + regressões PR #2 + `18` checks do hardening na `main` (WAF `/*...*/` sem falso positivo, redação em `POST /api/v1/security/triage` sem `X-Admin-Token`, contexto elíptico `pergunta_anterior`, SQLite `WAL` + `force_deterministic` em `/evaluate`, histórico ordenado por vigência, calculadora/KYC/cache `_llm_cache`, quota gate `13 RPM / 470 RPD` / `TRIAGE_RESERVED_RPD=20` e failover rápido vs. fallback imediato em timeout) |
+| **Total Suítes Abertas (`--mode deterministic`)** | **116/116** | **67/67** | **67/67** | **35/35** | **20/20** | **67/67** | `assert_no_eval_leakage: PASS` · `holdout_freeze_intact: PASS` |
+| **H01–H10 (regressão)** | **10/10** | **10/10** | **10/10** | **6/6** | **3/3** | **10/10** | Arquivo íntegro (hash `aee448678109df5f`), mas **não é cego** (`126/126` no total completo) |
 
 > **Nota de honestidade sobre o holdout:** o arquivo `H01–H10` não foi alterado desde o congelamento, mas versões anteriores do motor continham regex e comentários derivados dessas perguntas (ex.: o trecho literal "falta algum papel" do H06). Por isso o tratamos como **regressão, não como avaliação cega**. Nesta versão, esses trechos foram substituídos por regras gerais (checklist KYC lido do texto, portão de conceito sem evidência, durações), e o H01–H10 continua passando. A avaliação cega final segue o protocolo de [`data/eval/HOLDOUT_HUMANO.md`](data/eval/HOLDOUT_HUMANO.md): perguntas escritas por alguém que nunca viu o código, congeladas por hash e executadas uma única vez (`--suite holdout-humano`).
 
@@ -175,7 +178,7 @@ Testes de manipulação documentados caso a caso (resultado, defesa e limite): [
 - **Limites contra Prompt Injection (sem promessa de imunidade absoluta):** Nenhuma defesa baseada em regras léxicas e delimitação garante imunidade de 100% contra prompt injection. O sistema mitiga riscos em camadas — segregação física do corpus (`assert_no_eval_leakage`), detector composto em `PromptGuard` (PT-BR e inglês, tratando `"diga que"` apenas como sinal fraco auxiliar), *Spotlighting* com escape de tags (`<documento_ficticio>`, `<pergunta_usuario>` e `<log_nao_confiavel>`), sanitização de saída (`sanitize_user_facing_output`), validação pós-LLM, injeção determinística de `trecho_literal` pelo backend e whitelist fixa `ALLOWED_PLAYBOOKS` na triagem de logs — porém paráfrases inéditas, ofuscações em múltiplos turnos ou vetores não previstos podem escapar às heurísticas textuais.
 - **Dependência de Busca Lexical e Estrutura `## X.Y`:** A recuperação de trechos em `src/engine.py` usa tokenização NFKD + BM25 em stdlib Python combinada a um mapa explícito de sinônimos (`SYNONYM_MAP`) e extratores regex sobre cláusulas numeradas (`## X.Y`) e cabeçalhos `Vigência no cenário: DD/MM/YYYY`. Não há embeddings vetoriais densos em runtime nesta versão; perguntas muito distantes do vocabulário indexado ou novos documentos fora desse padrão estrutural tendem à abstenção conservadora (segura contra alucinação, mas dependente de curadoria lexical).
 - **Escopo das Métricas (`respondíveis`, `abstenções`, `citações`) e Modo Híbrido:** O harness `scripts/eval.py` em `--mode deterministic` e o endpoint `POST /api/v1/evaluate` avaliam o pipeline determinístico sem consumo de cota externa. Quando `LLM_MODE=hybrid` é ativado em runtime, o Gemini atua somente na redação de `conclusao_simples` (e no resumo executivo de `triage_logs`), sem poder alterar `acao`, cálculos `Decimal` nem `citacao_principal`. Após os últimos commits de correção, não foram realizadas novas execuções em `--mode hybrid`.
-- **Persistência e Rate Limit em Processo Único:** `SlidingWindowRateLimiter` e `BruteForceTracker` mantêm estado em memória local do processo (adequado para execução single-worker); o SQLite aplica retenção circular máxima de `1.000` registros por tabela (`response_audit_logs` e `security_events`), com `ip_hash` anonimizado e trechos truncados em `140` caracteres.
+- **Persistência, Cota e Rate Limit em Processo Único:** `SlidingWindowRateLimiter`, `BruteForceTracker`, `OffenderTracker`, `_llm_cache` e contadores de cota (`_QUOTA_RPM_HITS`/`_QUOTA_RPD`) mantêm estado em memória local do processo (adequado para execução single-worker); o SQLite em modo `WAL` aplica retenção circular máxima de `1.000` registros por tabela (`response_audit_logs` e `security_events`), com `ip_hash` anonimizado e trechos truncados em `140` caracteres.
 
 ---
 
@@ -252,8 +255,9 @@ Todas as dependências e ativos do ambiente de execução foram inventariados a 
 - **Ferramentas e Modelos de IA Utilizados no Desenvolvimento:**
   - **Antigravity** utilizando os modelos **Gemini 4 Neon**, **Gemini 4 Hydrogen** e **Gemini 4 Argon** — empregados pela equipe como apoio para arquitetura da solução, codificação Python e React, construção de cenários e suítes de teste fictícios, auditoria de segurança AppSec/Prompt Injection e revisão documental/conformidade com o Edital. Todo o código e as validações determinísticas foram revisados e verificados pela equipe.
 - **Modelo de IA Utilizado em Tempo de Execução (Runtime Opcional/Híbrido):**
-  - **Google Gemini 3.1 Flash Lite** (`gemini-3.1-flash-lite` via SDK oficial `google-genai`, configurável por `GEMINI_MODEL`, com `timeout=30s`).
-  - Finalidade: quando `LLM_MODE=hybrid` e `GEMINI_API_KEY` estão configurados, o modelo atua opcionalmente para (1) dar fluidez à redação de `conclusao_simples` em `src/engine.py` (sempre após decisão determinística de `acao`, cálculo `Decimal` e verificação de `trecho_literal`, sob *Spotlighting* `<documento_ficticio>` e `<pergunta_usuario>`) e (2) gerar o resumo executivo curto na triagem de logs em `src/security.py` (sob *Spotlighting* `<log_nao_confiavel>` e playbooks restritos a `ALLOWED_PLAYBOOKS`). No padrão `LLM_MODE=deterministic`, nenhuma chamada a modelo generativo é executada.
+  - **`DEFAULT_MODEL_CHAIN="gemini-3.1-flash-lite"`** (Google Gemini 3.1 Flash Lite via SDK oficial `google-genai`, com suporte opcional a cadeia via `GEMINI_MODEL_CHAIN` / `GEMINI_MODEL`, `timeout=12s` via `LLM_TIMEOUT_MS=12000` e `thinking_budget=0`).
+  - Controle de cota e resiliência: quota gate em memória (`13 RPM / 470 RPD` para modelos `lite`, `4 RPM / 18 RPD` para backups eventuais e `TRIAGE_RESERVED_RPD=20` reservados para triagem) e failover apenas em erros rápidos (`429/503/404/not_found/quota_exhausted`), com fallback determinístico imediato em `timeout`/`504`.
+  - Finalidade: quando `LLM_MODE=hybrid` e `GEMINI_API_KEY` estão configurados, o modelo atua opcionalmente para (1) dar fluidez à redação de `conclusao_simples` em `src/engine.py` (sempre após decisão determinística de `acao`, cálculo `Decimal` e verificação de `trecho_literal`, sob *Spotlighting* `<documento_ficticio>` e `<pergunta_usuario>`, com validador pós-LLM `_validate_llm_output`) e (2) gerar o resumo executivo curto na triagem de logs em `src/security.py` (sob *Spotlighting* `<log_nao_confiavel>` e playbooks restritos a `ALLOWED_PLAYBOOKS`). No padrão `LLM_MODE=deterministic` (ou com `force_deterministic=True` em `/api/v1/evaluate`), nenhuma chamada a modelo generativo é executada.
 - **Conformidade Contratual (Itens 9.4 e 13.1 do Edital):**
   - Para a submissão final e demonstração pública avaliada pela Banca, a variável `GEMINI_API_KEY` configurada em produção deve pertencer a **chave/tier comercial pago compatível** com os itens **9.4** e **13.1** do Edital (cujos Termos de Serviço permitam uso comercial e cessão/licenciamento dos resultados à GLINA sem restrições).
 
