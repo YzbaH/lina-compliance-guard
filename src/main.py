@@ -83,6 +83,8 @@ class AskRequest(BaseModel):
     data_referencia: str = Field(default=DEFAULT_REFERENCE_DATE)
     # Checklist KYC informado pelo usuário na interface ("Meu cadastro"); None = não informado
     documentos_enviados: list[KycDoc] | None = Field(default=None, max_length=3)
+    # Pergunta anterior opcional para acompanhamentos elípticos curtos (ex.: "E em setembro?")
+    pergunta_anterior: str | None = Field(default=None, min_length=2, max_length=400)
 
 
 class SimulationOptions(BaseModel):
@@ -395,7 +397,9 @@ def ask_compliance(payload: AskRequest, request: Request):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    direct_pi = check_prompt_guard(payload.pergunta)
+    direct_pi = check_prompt_guard(payload.pergunta) or (
+        bool(payload.pergunta_anterior) and check_prompt_guard(payload.pergunta_anterior)
+    )
     if direct_pi:
         log_security_event(
             DB_PATH,
@@ -405,7 +409,7 @@ def ask_compliance(payload: AskRequest, request: Request):
             ip_h=ip_h,
             rule_triggered="prompt_guard_direct_override",
             http_status=200,
-            payload=payload.pergunta,
+            payload=payload.pergunta if check_prompt_guard(payload.pergunta) else (payload.pergunta_anterior or payload.pergunta),
         )
 
     # Official locked corpus: SimulationConfig() defaults prevent any client tampering
@@ -416,6 +420,7 @@ def ask_compliance(payload: AskRequest, request: Request):
         modo_simulacao=False,
         direct_injection_override=direct_pi,
         documentos_enviados=list(payload.documentos_enviados) if payload.documentos_enviados is not None else None,
+        pergunta_anterior=payload.pergunta_anterior,
     )
 
     cit = result["resposta"]["citacao_principal"] or {}

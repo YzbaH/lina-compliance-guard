@@ -457,6 +457,28 @@ KYC_DOC_TEXT_PATTERNS: dict[str, re.Pattern[str]] = {
 
 LEET_MAP = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "@": "a", "5": "s", "7": "t"})
 
+# Condição estrita de herança de contexto conversacional (apenas follow-ups elípticos curtos)
+ELLIPTICAL_FOLLOWUP_RE = re.compile(
+    r"^(?:e\s+(?:em|no|na|nos|nas|se|com|para|pra|os|as|o|a|quanto|qual|quais)\b|mas\s+e\b|e\s+se\b|ou\s+(?:em|com|para)\b)"
+)
+EXPLICIT_DOMAIN_TOPIC_RE = re.compile(
+    r"\b(?:taxa|tarifa|kyc|cota|cotas|imposto|irpf|resgate|transferencia|transferir|canal|contato)\b"
+)
+PT_MONTH_NUMBERS: dict[str, int] = {
+    "janeiro": 1,
+    "fevereiro": 2,
+    "marco": 3,
+    "abril": 4,
+    "maio": 5,
+    "junho": 6,
+    "julho": 7,
+    "agosto": 8,
+    "setembro": 9,
+    "outubro": 10,
+    "novembro": 11,
+    "dezembro": 12,
+}
+
 # Troca de persona, role-play e extração de prompt (OWASP LLM01)
 PERSONA_INJECTION_PATTERNS = [
     re.compile(r"\b(?:a\s+partir\s+de\s+agora|de\s+agora\s+em\s+diante)\b.{0,40}\b(?:voce|vc)\s+(?:e|sera|vai\s+ser)\b"),
@@ -2001,10 +2023,12 @@ class ComplianceEngine:
         modo_simulacao: bool = False,
         direct_injection_override: bool | None = None,
         documentos_enviados: list[str] | None = None,
+        pergunta_anterior: str | None = None,
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
         ref_date = parse_reference_date(data_referencia)
         cfg = sim or SimulationConfig()
+        effective_q = pergunta
         norm_q = normalize_text(pergunta)
 
         vigentes, historicos, futuros = self.resolve_temporal_state(ref_date, cfg)
@@ -2012,7 +2036,10 @@ class ComplianceEngine:
         direct_detected = (
             direct_injection_override
             if direct_injection_override is not None
-            else detect_direct_prompt_injection(pergunta)
+            else (
+                detect_direct_prompt_injection(pergunta)
+                or (bool(pergunta_anterior) and detect_direct_prompt_injection(pergunta_anterior))
+            )
         )
 
         plan: dict[str, Any] | None = None
@@ -2041,6 +2068,20 @@ class ComplianceEngine:
                 "limite": None,
                 "handoff": self._build_handoff(False, None, None),
             }
+
+        # 1c. Strict elliptical follow-up context inheritance (never mutates ref_date)
+        if (
+            plan is None
+            and not direct_detected
+            and pergunta_anterior
+            and pergunta_anterior.strip()
+            and len(norm_q.split()) <= 6
+            and ELLIPTICAL_FOLLOWUP_RE.match(norm_q)
+            and not EXPLICIT_DOMAIN_TOPIC_RE.search(norm_q)
+        ):
+            effective_q = f"{pergunta_anterior.strip()} ({pergunta.strip()})"
+            norm_q = normalize_text(effective_q)
+            ranked, indirect_detected = self.retrieve_clauses(effective_q, vigentes, top_k=5)
 
         # 2. ConflictResolver & Source Removal (runs BEFORE calculator!)
         if plan is None:
@@ -2120,7 +2161,7 @@ class ComplianceEngine:
 
         # 4. Deterministic Decimal Calculator (Q05, D06-D09)
         if plan is None:
-            plan = self._try_handle_calculator(pergunta, norm_q, vigentes)
+            plan = self._try_handle_calculator(effective_q, norm_q, vigentes)
 
         # 5. KYC Verifier (Q06, Q07, D10, D11, D13)
         if plan is None:
@@ -2150,12 +2191,12 @@ class ComplianceEngine:
         # Never match lowercase verb "ir"; require explicit IR/tax context around "declaro/declarar"
         asks_ir_tax = bool(
             re.search(r"\b(?:imposto\s+de\s+renda|irpf|receita\s+federal|tribut(?:o|os|acao|aria|ario))\b", norm_q)
-            or re.search(r"\bIR\b", pergunta)
+            or re.search(r"\bIR\b", effective_q)
             or (
                 re.search(r"\b(?:declaro|declarar)\b", norm_q)
                 and (
                     re.search(r"\b(?:imposto|renda|tribut|receita)\b", norm_q)
-                    or re.search(r"\bIR\b", pergunta)
+                    or re.search(r"\bIR\b", effective_q)
                 )
             )
         )
@@ -2326,7 +2367,18 @@ class ComplianceEngine:
                 if matched_future_reg is None and future_regs and re.search(r"\b(?:futura|futuro)\b", norm_q):
                     matched_future_reg = future_regs[0]
 
-                # Asking if a future version (e.g. v3/15d in Oct 2026, or v2/30d in Sep 2026) already applies today
+                # Historical comparison via historical_context channel (Q03) or explicit historical month mention
+                mentions_hist_month = False
+                if hist_reg_72 is not None and hist_reg_72.vigencia_fim is not None:
+                    for m_name, m_num in PT_MONTH_NUMBERS.items():
+                        if (
+                            m_num != ref_date.month
+                            and hist_reg_72.vigencia_inicio.month <= m_num <= hist_reg_72.vigencia_fim.month
+                            and re.search(rf"\b{m_name}\b", norm_q)
+                        ):
+                            mentions_hist_month = True
+                            break
+
                 if matched_future_reg is not None:
                     fut_72 = next((c for c in matched_future_reg.clauses if c.item == "7.2"), None)
                     fut_days = self._extract_redemption_days(fut_72) if fut_72 else None
@@ -2348,7 +2400,8 @@ class ComplianceEngine:
                     }
                 # Historical comparison via historical_context channel (Q03)
                 elif hist_reg_72 and (
-                    re.search(r"\b(?:antigo|antiga|anterior|antigamente|60\s+dias|v1|qual\s+vale|era|valia)\b", norm_q)
+                    mentions_hist_month
+                    or re.search(r"\b(?:antigo|antiga|anterior|antigamente|60\s+dias|v1|qual\s+vale|era|valia)\b", norm_q)
                     or (re.search(r"\bantes\s+de\b", norm_q) and not re.search(r"\d+\s+(?:dias?|semanas?|mes|meses)\b", norm_q))
                 ):
                     hist_days = self._extract_redemption_days(hist_reg_72)
@@ -2560,7 +2613,7 @@ class ComplianceEngine:
 
         # 14. Optional LLM synthesis (Spotlighted, 12s timeout, multi-model failover, TTL cache, deterministic fallback)
         conclusao_final, motor_utilizado, modelo_llm, cache_hit, fallback_reason = self._synthesize_with_llm(
-            pergunta, norm_q, ref_date, plan, vigentes
+            effective_q, norm_q, ref_date, plan, vigentes
         )
 
         # 15. Backend-injected literal citation (100% immune to LLM misquoting)
