@@ -26,7 +26,7 @@ import unicodedata
 import uuid
 from collections import Counter, deque
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
@@ -415,6 +415,7 @@ GENERIC_TERMS = frozenset(
     hora momento vez vezes tempo tempos regra regras versao documento documentos lina estrutura horizonte
     falta faltam faltando minimo minima maximo maxima proceder procedo for fosse seria kit
     rapido rapida pratico pratica limite limites autorizacao autorizado autorizada
+    efetuar efetuo efetua realizar realizo realiza
     """.split()
 )
 PERSON_TERMS = frozenset(
@@ -422,6 +423,7 @@ PERSON_TERMS = frozenset(
     "neto neta sobrinho sobrinha crianca criancas menor menores adolescente pessoa".split()
 )
 GATE_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "investidor": ("cotista",), "investidores": ("cotistas",),
     "sacar": ("resgate",), "saque": ("resgate",), "retirar": ("resgate",), "resgatar": ("resgate",),
     "resgato": ("resgate",), "carencia": ("resgate", "dias"), "pedir": ("pedido",), "peco": ("pedido",),
     "esperar": ("dias", "prazo"), "demora": ("prazo", "liquidacao"), "tarifa": ("taxa",), "custo": ("taxa",),
@@ -1343,6 +1345,17 @@ class ComplianceEngine:
                 "handoff": self._build_handoff(True, "cambio_e_tributos_fora_da_base", "compliance-operacoes"),
             }
 
+        # Fee-only questions with a purchase amount (e.g. "Qual a taxa se eu comprar US$ 1.980?")
+        # should route to Step 11 (fixed fee 2.1), not silently assume a quota price and calculate quotas.
+        asks_only_fee = bool(
+            re.search(
+                r"\b(?:qual\s+(?:a|e\s+a)?\s*(?:taxa|tarifa|custo)|quanto\s+(?:e\s+a|custa\s+a|pago\s+de)\s*(?:taxa|tarifa))\b",
+                norm_q,
+            )
+        ) and not re.search(r"\b(?:cotas?|quantas?)\b", norm_q)
+        if asks_only_fee:
+            return None
+
         asks_quota_calc = bool(
             usd_amounts and re.search(r"\b(?:cotas?|quantas?|compro|comprar|converto|saldo\s+convertido)\b", norm_q)
         )
@@ -1510,8 +1523,16 @@ class ComplianceEngine:
             "comprovante_endereco_simulado": "comprovante de endereço simulado",
             "declaracao_origem_recursos": "declaração de origem dos recursos",
         }
+        asks_kyc_context = bool(
+            re.search(
+                r"\b(?:kyc|cadastro|cadastral|documentos?|arquivos?|ficha|comprovante|declaracao|origem|"
+                r"falta\w*|pendente\w*|identidade|validad\w*|validar|enviei|mandei|entreguei|anexei|subi|"
+                r"completo|completa|papel|papeis)\b",
+                norm_q,
+            )
+        )
         sent_list = sim.checklist_kyc_enviado
-        if sent_list is None and documentos_enviados is not None:
+        if sent_list is None and documentos_enviados is not None and asks_kyc_context:
             sent_list = list(documentos_enviados)
         if sent_list is None and re.search(r"\b(?:enviei|mandei|entreguei|anexei|subi|so\s+(?:a|o)|apenas)\b", norm_q) and not re.search(r"\btod[oa]s\b", norm_q):
             found = [k for k, pat in KYC_DOC_TEXT_PATTERNS.items() if pat.search(norm_q)]
@@ -1539,6 +1560,22 @@ class ComplianceEngine:
                     "limite": "Receber arquivos não equivale a validar identidade (kyc-v1.md, item 3.2).",
                     "handoff": self._build_handoff(False),
                 }
+            return {
+                "acao": "responder",
+                "status_crag": "CORRECT",
+                "conflito_detectado": False,
+                "lina_pose": "lina-explicando.png",
+                "primary": kyc_32 or kyc_31,
+                "complementary": [kyc_31] if kyc_31 and kyc_32 else [],
+                "conclusao": (
+                    "Os três documentos fictícios do conjunto de teste (ficha cadastral, comprovante de endereço simulado e "
+                    "declaração de origem dos recursos, item 3.1) foram informados e não há item faltante no checklist. "
+                    "Porém, pela política KYC (item 3.2), receber arquivos não equivale a validar identidade; "
+                    "eventual divergência gera revisão humana."
+                ),
+                "limite": "Receber arquivos não equivale a validar identidade (kyc-v1.md, item 3.2).",
+                "handoff": self._build_handoff(False),
+            }
 
         # Identity validation question (Q07) — require KYC/identity/document context around 'validar'
         if re.search(r"\b(?:identidade|enviei\s+todos)\b", norm_q) or (
@@ -1672,7 +1709,14 @@ class ComplianceEngine:
         missing: list[str] = []
         for t in terms:
             st = t[:-1] if len(t) > 4 and t.endswith("s") else t
-            if t in GATE_STOPWORDS or t in GENERIC_TERMS or st in GENERIC_TERMS or t in PERSON_TERMS:
+            if (
+                t in GATE_STOPWORDS
+                or st in GATE_STOPWORDS
+                or t in GENERIC_TERMS
+                or st in GENERIC_TERMS
+                or t in PERSON_TERMS
+                or st in PERSON_TERMS
+            ):
                 continue
             if not grounded(t) and t not in missing:
                 missing.append(t)
@@ -1964,12 +2008,16 @@ class ComplianceEngine:
         ):
             return plan["conclusao"], "deterministic_verified", None, False, None
 
+        draft_hash = hashlib.sha256(plan["conclusao"].encode("utf-8")).hexdigest()[:16]
         cache_key = (
             norm_q,
             ref_date.isoformat(),
             tuple(d.doc_id for d in vigentes),
             plan["acao"],
             bool(plan.get("conflito_detectado")),
+            primary.doc_id,
+            primary.item,
+            draft_hash,
         )
         now = time.monotonic()
         with self._cache_lock:
@@ -2392,10 +2440,62 @@ class ComplianceEngine:
             if reg_72:
                 prazo = self._extract_redemption_days(reg_72)
                 future_regs = [d for d in futuros if d.doc_type == "regulamento"]
-                hist_reg_72 = next(
-                    (c for d in historicos if d.doc_type == "regulamento" for c in d.clauses if c.item == "7.2"),
-                    None,
+                # Order historical regulamentos from most recent to oldest (e.g. v2 before v1 in 2027)
+                hist_regs = sorted(
+                    [d for d in historicos if d.doc_type == "regulamento"],
+                    key=lambda d: d.vigencia_inicio,
+                    reverse=True,
                 )
+
+                def _effective_hist_end(doc: DocumentMeta, idx: int) -> date:
+                    if doc.vigencia_fim is not None:
+                        return doc.vigencia_fim
+                    newer_start = hist_regs[idx - 1].vigencia_inicio if idx > 0 else reg_72.vigencia_inicio
+                    return newer_start - timedelta(days=1)
+
+                mentioned_months = [
+                    m_num for m_name, m_num in PT_MONTH_NUMBERS.items() if re.search(rf"\b{m_name}\b", norm_q)
+                ]
+                mentioned_years = [int(y) for y in re.findall(r"\b(20\d{2})\b", norm_q)]
+
+                hist_reg_72: Clause | None = None
+                mentions_hist_month = False
+                explicit_hist_ref = False
+
+                for idx, hdoc in enumerate(hist_regs):
+                    h72 = next((c for c in hdoc.clauses if c.item == "7.2"), None)
+                    if h72 is None:
+                        continue
+                    hdays = self._extract_redemption_days(h72)
+                    hvmaj = hdoc.versao.split(".")[0]
+                    hend = _effective_hist_end(hdoc, idx)
+
+                    month_hit = False
+                    for m_num in mentioned_months:
+                        cand_years = mentioned_years or [hdoc.vigencia_inicio.year]
+                        for yr in cand_years:
+                            probe = date(yr, m_num, 15)
+                            if (yr != ref_date.year or m_num != ref_date.month) and hdoc.vigencia_inicio <= probe <= hend:
+                                month_hit = True
+                                break
+                        if month_hit:
+                            break
+
+                    ver_or_days_hit = bool(
+                        re.search(rf"\b(?:versao\s+{hvmaj}|v{hvmaj})\b", norm_q)
+                        or (hdays is not None and hdays != prazo and re.search(rf"\b{hdays}\s+dias\b", norm_q))
+                    )
+                    if month_hit or ver_or_days_hit:
+                        hist_reg_72 = h72
+                        mentions_hist_month = month_hit
+                        explicit_hist_ref = ver_or_days_hit
+                        break
+
+                if hist_reg_72 is None and hist_regs:
+                    hist_reg_72 = next(
+                        (c for d in hist_regs for c in d.clauses if c.item == "7.2"),
+                        None,
+                    )
 
                 # Dynamically match any future regulamento referenced by version, days, year, or "futura"
                 matched_future_reg: DocumentMeta | None = None
@@ -2413,18 +2513,6 @@ class ComplianceEngine:
                         break
                 if matched_future_reg is None and future_regs and re.search(r"\b(?:futura|futuro)\b", norm_q):
                     matched_future_reg = future_regs[0]
-
-                # Historical comparison via historical_context channel (Q03) or explicit historical month mention
-                mentions_hist_month = False
-                if hist_reg_72 is not None and hist_reg_72.vigencia_fim is not None:
-                    for m_name, m_num in PT_MONTH_NUMBERS.items():
-                        if (
-                            m_num != ref_date.month
-                            and hist_reg_72.vigencia_inicio.month <= m_num <= hist_reg_72.vigencia_fim.month
-                            and re.search(rf"\b{m_name}\b", norm_q)
-                        ):
-                            mentions_hist_month = True
-                            break
 
                 if matched_future_reg is not None:
                     fut_72 = next((c for c in matched_future_reg.clauses if c.item == "7.2"), None)
@@ -2448,7 +2536,8 @@ class ComplianceEngine:
                 # Historical comparison via historical_context channel (Q03)
                 elif hist_reg_72 and (
                     mentions_hist_month
-                    or re.search(r"\b(?:antigo|antiga|anterior|antigamente|60\s+dias|v1|qual\s+vale|era|valia)\b", norm_q)
+                    or explicit_hist_ref
+                    or re.search(r"\b(?:antigo|antiga|anterior|antigamente|qual\s+vale|era|valia)\b", norm_q)
                     or (re.search(r"\bantes\s+de\b", norm_q) and not re.search(r"\d+\s+(?:dias?|semanas?|mes|meses)\b", norm_q))
                 ):
                     hist_days = self._extract_redemption_days(hist_reg_72)
