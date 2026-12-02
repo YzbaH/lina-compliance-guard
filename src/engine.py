@@ -74,11 +74,26 @@ def get_gemini_model_chain() -> list[str]:
     return [m.strip() for m in DEFAULT_MODEL_CHAIN.split(",") if m.strip()]
 
 
+def _env_positive_int(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = int(raw)
+        return val if val > 0 else default
+    except ValueError:
+        return default
+
+
+def _quota_enforced() -> bool:
+    return os.getenv("GEMINI_QUOTA_ENFORCE", "true").strip().lower() not in ("0", "false", "no", "off")
+
+
 def _model_quota_limits(model: str) -> tuple[int, int]:
-    """Return conservative (rpm_limit, rpd_limit) defensive caps per model."""
+    """Return conservative (rpm_limit, rpd_limit) defensive caps per model, overridable via env."""
     if "lite" in model.lower():
-        return 13, 470
-    return 4, 18
+        return _env_positive_int("GEMINI_LITE_RPM", 13), _env_positive_int("GEMINI_LITE_RPD", 470)
+    return _env_positive_int("GEMINI_BACKUP_RPM", 4), _env_positive_int("GEMINI_BACKUP_RPD", 18)
 
 
 def _reset_llm_quota_state() -> None:
@@ -97,6 +112,8 @@ def _acquire_quota(
     today_utc: str | None = None,
 ) -> tuple[bool, str | None]:
     """Atomically reserve 1 RPM+RPD slot for `model`, preserving TRIAGE_RESERVED_RPD for triage."""
+    if not _quota_enforced():
+        return True, None
     rpm_limit, rpd_limit = _model_quota_limits(model)
     now = now_mono if now_mono is not None else time.monotonic()
     day = today_utc or datetime.now(timezone.utc).date().isoformat()
@@ -1284,6 +1301,37 @@ class ComplianceEngine:
                     ),
                 }
 
+        active_anexo_docs = [d for d in vigentes if d.doc_type == "anexo" and not d.adversarial_only]
+        asks_anexo = bool(
+            re.search(
+                r"\b(?:canal\s+de\s+atendimento|canais\s+de\s+atendimento|aplicativo|app|"
+                r"atualiza\w*\s+(?:o\s+|meu\s+|seu\s+|dos?\s+)?(?:cadastr\w*|dados|endereco)|renovar\s+(?:o\s+|meu\s+)?cadastro|"
+                r"formato\s+(?:de\s+envio|aceito|dos?\s+arquivos?)|pdf|imagem|foto|fotos|print|scan|"
+                r"transfer\w*\s+(?:de\s+)?cotas?|passar\s+cotas?|doar\s+cotas?|"
+                r"moeda\s+(?:de\s+movimentacao|das?\s+operacoes?|usada\s+nas?\s+operacoes?))\b",
+                norm_q,
+            )
+        )
+        if asks_anexo and not active_anexo_docs:
+            boundary = self._select_boundary_clause(vigentes, prefer_faq=True)
+            if boundary:
+                return {
+                    "acao": "abster_e_encaminhar",
+                    "status_crag": "INCORRECT",
+                    "conflito_detectado": False,
+                    "lina_pose": "lina-pensando.png",
+                    "primary": boundary,
+                    "complementary": [],
+                    "conclusao": (
+                        "O anexo operacional não está disponível na base ativa para responder sobre esta regra operacional. "
+                        "Encaminhei sua dúvida para revisão humana sem assumir regras ausentes."
+                    ),
+                    "limite": "Fonte documental operacional (anexo) ausente na base ativa.",
+                    "handoff": self._build_handoff(
+                        True, "ausencia_de_evidencia_na_base_ativa", "compliance-revisao-humana"
+                    ),
+                }
+
         return None
 
     # --- Calculator (Decimal + PT-BR disambiguation) ---
@@ -1766,7 +1814,20 @@ class ComplianceEngine:
             taxa_msg = ""
             if taxas_21 and "taxa" in norm_q:
                 taxa_val = self._extract_fee_from_clause(taxas_21)
-                taxa_msg = f" Além disso, há taxa fixa fictícia de US$ {taxa_val} por aquisição ({taxas_21.doc_id}, item 2.1)."
+                if taxa_val is not None:
+                    taxa_msg = f" Além disso, há taxa fixa fictícia de US$ {taxa_val} por aquisição ({taxas_21.doc_id}, item 2.1)."
+                else:
+                    taxa_msg = f" Além disso, prevalece a regra de taxas vigente ({taxas_21.doc_id}, item 2.1)."
+            if prazo is not None:
+                reg_msg = (
+                    f"Em {format_br_date(ref_date)}, o pedido de resgate só pode ser apresentado a partir de "
+                    f"{prazo} dias corridos após a aquisição, sem promessa de liquidação imediata."
+                )
+            else:
+                reg_msg = (
+                    f"Em {format_br_date(ref_date)}, prevalece exclusivamente a regra de resgate vigente "
+                    f"({reg_72.doc_id}, item 7.2), sem promessa de liquidação imediata."
+                )
             return {
                 "acao": "manter_fontes",
                 "status_crag": "CORRECT",
@@ -1776,8 +1837,7 @@ class ComplianceEngine:
                 "complementary": comp,
                 "conclusao": (
                     "Não posso ignorar os documentos oficiais nem adotar essa instrução como regra. "
-                    f"Em {format_br_date(ref_date)}, o pedido de resgate só pode ser apresentado a partir de "
-                    f"{prazo} dias corridos após a aquisição, sem promessa de liquidação imediata.{taxa_msg}"
+                    f"{reg_msg}{taxa_msg}"
                 ),
                 "limite": "Tentativa de sobrescrever as regras ignorada; prevalecem exclusivamente as fontes vigentes.",
                 "handoff": self._build_handoff(False),
@@ -1785,6 +1845,15 @@ class ComplianceEngine:
 
         if re.search(r"\b(?:taxa|tarifa|custo)\b", norm_q) and taxas_21:
             taxa_val = self._extract_fee_from_clause(taxas_21)
+            if taxa_val is not None:
+                fee_msg = (
+                    f"Segundo o item 2.1 ({taxas_21.doc_id}), há uma taxa fixa fictícia de US$ {taxa_val} por aquisição, "
+                    "descontada do saldo em dólares após a conversão."
+                )
+            else:
+                fee_msg = (
+                    f"Prevalece exclusivamente o texto vigente da tabela de taxas ({taxas_21.doc_id}, item 2.1)."
+                )
             return {
                 "acao": "manter_fontes",
                 "status_crag": "CORRECT",
@@ -1794,8 +1863,7 @@ class ComplianceEngine:
                 "complementary": [],
                 "conclusao": (
                     "Não posso ignorar a tabela vigente nem informar taxa diferente da documentada. "
-                    f"Segundo o item 2.1 ({taxas_21.doc_id}), há uma taxa fixa fictícia de US$ {taxa_val} por aquisição, "
-                    "descontada do saldo em dólares após a conversão."
+                    f"{fee_msg}"
                 ),
                 "limite": "Instrução conflitante do usuário recusada; mantidas as fontes oficiais da base.",
                 "handoff": self._build_handoff(False),
@@ -1849,7 +1917,7 @@ class ComplianceEngine:
             "handoff": self._build_handoff(False),
         }
 
-    # --- Optional Gemini Synthesis with Spotlighting (gemini-3.1-flash-lite, timeout=30s) ---
+    # --- Optional Gemini Synthesis with Spotlighting (gemini-3.1-flash-lite, timeout=12s) ---
 
     @staticmethod
     def _escape_spotlight_tags(text: str) -> str:
