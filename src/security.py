@@ -40,7 +40,12 @@ SQLI_PATTERNS = [
     re.compile(r"(?:'|\"|%27|%22)\s*(?:or|and)\s+(?:'[^']*'\s*=\s*'[^']*'?|\"[^\"]*\"\s*=\s*\"[^\"]*\"?|['\"\d]+\s*=\s*['\"\d]+|true\b)", re.IGNORECASE),
     re.compile(r"\b\d+\s+(?:or|and)\s+\d+\s*=\s*\d+\b", re.IGNORECASE),
     re.compile(r"\bunion\s*(?:\(\s*select\b|(?:/\*.*?\*/\s*)?(?:all\s+)?select\b)", re.IGNORECASE | re.DOTALL),
-    re.compile(r"/\*.*?\*/", re.DOTALL),
+    re.compile(
+        r"/\*!\d*.*?\*/|/\*.*?\*/\s*(?:select|union|from|where|insert|update|delete|drop|sleep|benchmark)\b|"
+        r"\b(?:select|union|from|where)\s*/\*.*?\*/|"
+        r"(?:\b\d+|['\"])\s*/\*.*?\*/\s*(?:or|and)\s*(?:/\*.*?\*/\s*)?[\d'\"]",
+        re.IGNORECASE | re.DOTALL,
+    ),
     re.compile(r"\|\|\s*\(?\s*select\b", re.IGNORECASE),
     re.compile(r"\b(?:information_schema|sqlite_master|xp_cmdshell)\b", re.IGNORECASE),
     re.compile(r";\s*(?:drop|delete|update|insert|alter|truncate)\s+(?:table|from|into)?", re.IGNORECASE),
@@ -485,6 +490,7 @@ def triage_logs(
     db_path: Path,
     limit: int = 40,
     llm_caller: Callable[..., str] | None = None,
+    redact: bool = False,
 ) -> dict[str, Any]:
     """Summarize recent security events into {resumo_incidente, onde_olhar, acao_imediata}."""
     data = fetch_recent_logs(db_path, limit=limit)
@@ -527,9 +533,10 @@ def triage_logs(
 
     onde_olhar: list[str] = []
     for e in events[:6]:
+        trecho_view = "[oculto]" if redact else e["payload_excerpt"][:80]
         onde_olhar.append(
             f"Evento #{e['id']} [{e['event_type']}] em {e['endpoint']} | origem={e['ip_hash']} "
-            f"| regra={e['rule_triggered']} (HTTP {e['http_status']}) | trecho=\"{e['payload_excerpt'][:80]}\""
+            f"| regra={e['rule_triggered']} (HTTP {e['http_status']}) | trecho=\"{trecho_view}\""
         )
 
     # Playbook actions strictly chosen from ALLOWED_PLAYBOOKS whitelist
@@ -569,7 +576,11 @@ def triage_logs(
             caller=llm_caller,
         )
         if llm_text is not None:
-            allowed_nums = set(re.findall(r"\d+", det_resumo))
+            allowed_nums = (
+                set(re.findall(r"\d+", det_resumo))
+                | {str(e["http_status"]) for e in events[:15]}
+                | {str(e["id"]) for e in events[:15]}
+            )
             llm_ok = (
                 bool(llm_text)
                 and len(llm_text) <= 700

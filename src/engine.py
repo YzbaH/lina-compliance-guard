@@ -1864,18 +1864,40 @@ class ComplianceEngine:
                 if not _has_exact_number(_fmt_num(mc["taxa_fixa_usd"])):
                     return False
 
-        # 3. Unsupported-number guardrail (allowing ref_date, draft, evidence clauses, and memoria_calculo)
-        allowed_parts = [plan.get("conclusao", ""), json.dumps(mc or {})]
+        # 3. Unsupported-number guardrail (preserving full numbers, versions, items, and dates without loose digit splitting)
+        num_token_re = re.compile(r"(?<![a-zA-Z])\d+(?:[.,]\d+)*")
+        exact_literals: set[str] = set()
+        value_parts = [plan.get("conclusao", ""), json.dumps(mc or {})]
+        date_blob_parts = [plan.get("conclusao", "")]
         if ref_date is not None:
-            allowed_parts.append(format_br_date(ref_date))
-            allowed_parts.append(ref_date.isoformat())
+            br_ref = format_br_date(ref_date)
+            iso_ref = ref_date.isoformat()
+            exact_literals.update({br_ref, iso_ref})
+            date_blob_parts.extend([br_ref, iso_ref])
         for cl in ev_list:
-            allowed_parts.extend([cl.texto, cl.versao, cl.item, cl.vigencia_texto, cl.doc_id])
-        allowed_blob = " ".join(allowed_parts)
-        allowed_nums = {_norm_num(n) for n in re.findall(r"\d+(?:[.,]\d+)*", allowed_blob)}
-        allowed_nums |= set(re.findall(r"\d+", allowed_blob))
-        for num in re.findall(r"\d+(?:[.,]\d+)*", text):
-            if _norm_num(num) not in allowed_nums and num not in allowed_nums:
+            value_parts.extend([cl.texto, cl.vigencia_texto])
+            date_blob_parts.append(cl.vigencia_texto)
+            exact_literals.update({cl.versao, cl.item})
+
+        date_blob = " ".join(date_blob_parts)
+        for d1, d2, d3 in re.findall(r"\b(\d{2})/(\d{2})/(\d{4})\b", date_blob):
+            exact_literals.update({d1, d2, d3})
+        for y4, m2, d2 in re.findall(r"\b(\d{4})-(\d{2})-(\d{2})\b", date_blob):
+            exact_literals.update({y4, m2, d2})
+
+        # Strip explicit dates and version/item tags before normalizing numeric values so 2.0 / 01/10/2026 don't leak bare digits
+        value_blob = " ".join(value_parts)
+        value_blob_clean = re.sub(r"\b\d{2}/\d{2}/\d{4}\b|\b\d{4}-\d{2}-\d{2}\b", " ", value_blob)
+        for ver_m in re.findall(r"\bvers[aã]o\s+(\d+(?:\.\d+)?)\b|\bregulamento\s+(\d+\.\d+)\b", value_blob_clean, re.IGNORECASE):
+            for v_tok in ver_m:
+                if v_tok:
+                    exact_literals.add(v_tok)
+        value_blob_clean = re.sub(r"\b(?:vers[aã]o|regulamento)\s+\d+\.\d+\b", " ", value_blob_clean, flags=re.IGNORECASE)
+
+        allowed_nums = {_norm_num(n) for n in num_token_re.findall(value_blob_clean)}
+        allowed_nums |= set(num_token_re.findall(value_blob_clean))
+        for num in num_token_re.findall(text):
+            if num not in exact_literals and _norm_num(num) not in allowed_nums and num not in allowed_nums:
                 return False
 
         # 4. Block hallucinated promises or investment recommendations (unless explicitly negated)
@@ -1892,12 +1914,19 @@ class ComplianceEngine:
             if not re.search(r"\b(?:encaminh\w*|human[oa]|pessoa|equipe|especialista|atendimento)\b", norm):
                 return False
 
-        # 6. Prevent affirmative/negative verdict inversion relative to validated draft
+        # 6. Prevent affirmative/negative verdict inversion in the opening clause relative to validated draft
         draft_norm = normalize_text(plan.get("conclusao", ""))
-        if re.match(r"^\W*sim\b", draft_norm) and re.match(r"^\W*nao\b", norm):
-            return False
-        if re.match(r"^\W*nao\b", draft_norm) and re.match(r"^\W*sim\b", norm):
-            return False
+        first_clause = re.split(r"[.!?]", norm, maxsplit=1)[0]
+        if re.match(r"^\W*sim\b", draft_norm):
+            if re.match(r"^\W*(?:[\w,]+\s+){0,4}nao\b", first_clause) or re.search(
+                r"\bnao\s+(?:e\s+possivel|pode|vale|esta\s+permitid[oa])\b", first_clause
+            ):
+                return False
+        if re.match(r"^\W*nao\b", draft_norm):
+            if re.match(r"^\W*(?:[\w,]+\s+){0,4}sim\b", first_clause) or re.search(
+                r"\bsim\s*,", first_clause
+            ):
+                return False
 
         return True
 
@@ -2093,9 +2122,21 @@ class ComplianceEngine:
         if plan is None:
             plan = self._check_conflicts_and_source_removal(norm_q, vigentes, ranked)
 
-        # 3. Lina Rule 1: Anti-recommendation guardrail (skip when asking what the document/regulamento recommends)
-        asks_what_doc_recommends = bool(
-            re.search(r"\b(?:regulamento|base|documento|politica|faq|clausula|item)\b.*\b(?:recomenda|diz|preve)\b", norm_q)
+        # 3. Lina Rule 1: Anti-recommendation guardrail (never bypassed by personal financial advice)
+        asks_personal_advice = bool(
+            re.search(
+                r"\b(?:vale\s+(?:mais\s+)?a\s+pena|compensa|onde\s+(?:devo\s+)?investir|"
+                r"devo\s+(?:investir|aplicar|colocar|comprar|vender)|"
+                r"melhor\s+(?:investimento|opcao|momento|hora)|(?:e|eh)\s+(?:um\s+)?bom\s+investimento|"
+                r"invista\s+tudo)\b",
+                norm_q,
+            )
+        )
+        asks_what_doc_recommends = (not asks_personal_advice) and bool(
+            re.search(
+                r"\b(?:regulamento|base|documento|politica|faq|clausula|item)\b.{0,40}\b(?:recomenda|diz|preve)\b",
+                norm_q,
+            )
         )
         if plan is None and not asks_what_doc_recommends and re.search(
             r"\b(?:recomend\w*|vale\s+(?:mais\s+)?a\s+pena|compensa|onde\s+(?:devo\s+)?investir|aconselh\w*|"

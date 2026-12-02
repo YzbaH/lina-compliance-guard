@@ -759,7 +759,7 @@ def security_triage(request: Request):
             headers={"Retry-After": str(info)},
             content={"detail": "Limite de requisições excedido para triagem.", "retry_after": info},
         )
-    return triage_logs(DB_PATH)
+    return triage_logs(DB_PATH, redact=not _is_admin(request))
 
 
 def _run_suite_deterministic(suite_file: Path) -> dict[str, Any]:
