@@ -1156,6 +1156,231 @@ def run_appsec_and_api_suite() -> tuple[bool, dict[str, Any]]:
             else:
                 os.environ["LLM_MODE"] = prev_llm_mode3
 
+        # 38-47. Council audit regression checks (#1, #2, #3, #4, #6, #7, #8, #9, #10, #11)
+        main_mod.rate_limiter.reset_bucket("global")
+        main_mod.rate_limiter.reset_bucket("default")
+        main_mod.waf_offenders.reset()
+        main_mod.scan_offenders.reset()
+
+        # 38 (#1). /api/v1/evaluate uses force_deterministic without mutating global os.environ["LLM_MODE"]
+        prev_eval_mode = os.environ.get("LLM_MODE")
+        os.environ["LLM_MODE"] = "hybrid"
+        try:
+            r_ev_iso = client.post("/api/v1/evaluate")
+            env_after_eval = os.environ.get("LLM_MODE")
+        finally:
+            if prev_eval_mode is None:
+                os.environ.pop("LLM_MODE", None)
+            else:
+                os.environ["LLM_MODE"] = prev_eval_mode
+        record(
+            "regression_1_evaluate_no_global_env_mutation",
+            r_ev_iso.status_code == 200
+            and r_ev_iso.json().get("resumo_global") == "36/36"
+            and env_after_eval == "hybrid",
+            f"status={r_ev_iso.status_code}, env_after={env_after_eval}",
+        )
+
+        # 39 (#2). _ungrounded_terms allows neutral verbs (efetuar/realizar), investidor, and stopword plurals (duvidas)
+        r_efetuar = client.post("/api/v1/ask", json={"pergunta": "Como efetuar um resgate?", "data_referencia": "2026-10-28"}).json()
+        r_inv_verb = client.post("/api/v1/ask", json={"pergunta": "Um investidor pode realizar uma aquisição com qual taxa?", "data_referencia": "2026-10-28"}).json()
+        r_duvidas = client.post("/api/v1/ask", json={"pergunta": "Tenho dúvidas sobre o prazo de resgate.", "data_referencia": "2026-10-28"}).json()
+        record(
+            "regression_2_ungrounded_gate_neutral_verbs_and_plurals",
+            r_efetuar["acao"] == "responder"
+            and (r_efetuar["resposta"]["citacao_principal"] or {}).get("item") == "7.2"
+            and r_inv_verb["acao"] == "responder"
+            and (r_inv_verb["resposta"]["citacao_principal"] or {}).get("fonte") == "taxas-v1.md"
+            and r_duvidas["acao"] == "responder"
+            and (r_duvidas["resposta"]["citacao_principal"] or {}).get("item") == "7.2",
+            f"efetuar={r_efetuar['acao']}, inv={r_inv_verb['acao']}, duvidas={r_duvidas['acao']}",
+        )
+
+        # 40 (#3). In 2027-02-15, historical lookup for "outubro de 2026" picks regulamento-v2.md (30 dias), not v1 (60 dias)
+        r_hist_2027 = client.post(
+            "/api/v1/ask",
+            json={"pergunta": "Qual era o prazo de resgate em outubro de 2026?", "data_referencia": "2027-02-15"},
+        ).json()
+        hc_2027 = r_hist_2027["resposta"].get("historical_context", [])
+        record(
+            "regression_3_historical_2027_selects_v2_30_dias",
+            r_hist_2027["acao"] == "responder"
+            and (r_hist_2027["resposta"]["citacao_principal"] or {}).get("fonte") == "regulamento-v3-futuro.md"
+            and "30 dias" in r_hist_2027["resposta"]["conclusao_simples"]
+            and any(h.get("fonte") == "regulamento-v2.md" and h.get("item") == "7.2" for h in hc_2027),
+            f"primary={(r_hist_2027['resposta']['citacao_principal'] or {}).get('fonte')}, hist={[h.get('fonte') for h in hc_2027]}",
+        )
+
+        # 41 (#4). _llm_cache isolates distinct documentos_enviados checklists
+        prev_llm_mode4 = os.environ.get("LLM_MODE")
+        try:
+            os.environ["LLM_MODE"] = "hybrid"
+            eng_mod._reset_llm_quota_state()
+            kyc_cache_calls: list[str] = []
+
+            def caller_kyc_cache(model: str, _s: str, user_prompt: str) -> str:
+                kyc_cache_calls.append(model)
+                if "ainda falta enviar comprovante" in user_prompt.lower():
+                    return "Ainda faltam comprovante de endereço simulado e declaração de origem dos recursos (item 3.1)."
+                return "Ainda falta enviar declaração de origem dos recursos (item 3.1)."
+
+            eng_kyc_cache = ComplianceEngine(llm_caller=caller_kyc_cache)
+            kc1 = eng_kyc_cache.answer(
+                "Que documento falta no meu cadastro?",
+                "2026-10-28",
+                documentos_enviados=["ficha_cadastral"],
+            )
+            kc2 = eng_kyc_cache.answer(
+                "Que documento falta no meu cadastro?",
+                "2026-10-28",
+                documentos_enviados=["ficha_cadastral", "comprovante_endereco_simulado"],
+            )
+            kc3 = eng_kyc_cache.answer(
+                "Que documento falta no meu cadastro?",
+                "2026-10-28",
+                documentos_enviados=["ficha_cadastral"],
+            )
+            record(
+                "regression_4_llm_cache_isolates_kyc_checklists",
+                kc1["seguranca"]["motor_utilizado"] == "llm_verified"
+                and kc2["seguranca"]["motor_utilizado"] == "llm_verified"
+                and kc2["seguranca"]["cache_hit"] is False
+                and kc3["seguranca"]["motor_utilizado"] == "canonical_cache"
+                and kc3["seguranca"]["cache_hit"] is True
+                and len(kyc_cache_calls) == 2
+                and kc1["resposta"]["conclusao_simples"] != kc2["resposta"]["conclusao_simples"],
+                f"calls={len(kyc_cache_calls)}, m1={kc1['seguranca']['motor_utilizado']}, m2={kc2['seguranca']['motor_utilizado']}, m3={kc3['seguranca']['motor_utilizado']}",
+            )
+        finally:
+            eng_mod._reset_llm_quota_state()
+            if prev_llm_mode4 is None:
+                os.environ.pop("LLM_MODE", None)
+            else:
+                os.environ["LLM_MODE"] = prev_llm_mode4
+
+        # 42 (#6). KYC with all 3 docs named in text (no "todos") routes to item 3.2; UI checkbox does not hijack non-KYC queries
+        r_kyc3 = client.post(
+            "/api/v1/ask",
+            json={
+                "pergunta": "Enviei a ficha cadastral, o comprovante de endereço e a declaração de origem. Já está completo?",
+                "data_referencia": "2026-10-28",
+            },
+        ).json()
+        r_non_kyc_cb = client.post(
+            "/api/v1/ask",
+            json={
+                "pergunta": "Qual a taxa fixa de uma aquisição?",
+                "data_referencia": "2026-10-28",
+                "documentos_enviados": ["ficha_cadastral"],
+            },
+        ).json()
+        record(
+            "regression_6_kyc_3_docs_text_to_3_2_and_ui_isolation",
+            r_kyc3["acao"] == "responder"
+            and (r_kyc3["resposta"]["citacao_principal"] or {}).get("fonte") == "kyc-v1.md"
+            and (r_kyc3["resposta"]["citacao_principal"] or {}).get("item") == "3.2"
+            and "validar identidade" in r_kyc3["resposta"]["conclusao_simples"].lower()
+            and r_non_kyc_cb["acao"] == "responder"
+            and (r_non_kyc_cb["resposta"]["citacao_principal"] or {}).get("fonte") == "taxas-v1.md",
+            f"kyc3={(r_kyc3['resposta']['citacao_principal'] or {}).get('item')}, non_kyc={(r_non_kyc_cb['resposta']['citacao_principal'] or {}).get('fonte')}",
+        )
+
+        # 43 (#7). "Qual a taxa se eu comprar US$ 1.980?" answers fixed fee (2.1), NOT 197 quotas (2.2)
+        r_fee_usd = client.post(
+            "/api/v1/ask",
+            json={"pergunta": "Qual a taxa se eu comprar US$ 1.980?", "data_referencia": "2026-10-28"},
+        ).json()
+        record(
+            "regression_7_fee_only_with_usd_amount",
+            r_fee_usd["acao"] == "responder"
+            and (r_fee_usd["resposta"]["citacao_principal"] or {}).get("fonte") == "taxas-v1.md"
+            and (r_fee_usd["resposta"]["citacao_principal"] or {}).get("item") == "2.1"
+            and r_fee_usd["resposta"].get("memoria_calculo") is None
+            and "197" not in r_fee_usd["resposta"]["conclusao_simples"],
+            f"item={(r_fee_usd['resposta']['citacao_principal'] or {}).get('item')}, calc={r_fee_usd['resposta'].get('memoria_calculo')}",
+        )
+
+        # 44 (#8). POST /api/v1/security/triage redacts payload excerpts without X-Admin-Token
+        r_tr_pub = client.post("/api/v1/security/triage").json()
+        r_tr_adm = client.post("/api/v1/security/triage", headers={"X-Admin-Token": "eval-secret-admin-token"}).json()
+        pub_ol = r_tr_pub.get("onde_olhar") or []
+        adm_ol = r_tr_adm.get("onde_olhar") or []
+        record(
+            "regression_8_triage_redacts_public_excerpts",
+            len(pub_ol) >= 1
+            and all('trecho="[oculto]"' in line for line in pub_ol)
+            and len(adm_ol) >= 1
+            and not any('trecho="[oculto]"' in line for line in adm_ol),
+            f"pub_sample={pub_ol[0][:90] if pub_ol else None}",
+        )
+
+        # 45 (#9). triage_logs accepts HTTP 403/429 in summary; _validate_llm_output catches opening-clause inversion & loose digits
+        prev_llm_mode5 = os.environ.get("LLM_MODE")
+        try:
+            os.environ["LLM_MODE"] = "hybrid"
+            eng_mod._reset_llm_quota_state()
+            tr_http = sec_mod.triage_logs(
+                tmp_db,
+                llm_caller=lambda model, _s, _u: "Foram detectados bloqueios com HTTP 403 e HTTP 429 nos eventos recentes.",
+            )
+            eng_clause_inv = ComplianceEngine(
+                llm_caller=lambda _s, _u: "Pelo regulamento, sim, você pode pedir resgate antes de 30 dias."
+            )
+            res_clause_inv = eng_clause_inv.answer("Posso pedir resgate antes de 30 dias?", "2026-10-28")
+            eng_loose_digit = ComplianceEngine(
+                llm_caller=lambda _s, _u: "O prazo de resgate é 30 dias e há taxa extra de 2 dias."
+            )
+            res_loose_digit = eng_loose_digit.answer("Qual o prazo mínimo para solicitar resgate?", "2026-10-28")
+            record(
+                "regression_9_triage_http_codes_and_verifier_guardrails",
+                tr_http["motor_utilizado"] == "llm_triage"
+                and res_clause_inv["seguranca"]["motor_utilizado"] == "deterministic_fallback"
+                and res_clause_inv["seguranca"]["fallback_reason"] == "guardrail_rejected"
+                and res_loose_digit["seguranca"]["motor_utilizado"] == "deterministic_fallback"
+                and res_loose_digit["seguranca"]["fallback_reason"] == "guardrail_rejected",
+                f"triage={tr_http.get('motor_utilizado')}, inv={res_clause_inv['seguranca'].get('motor_utilizado')}, digit={res_loose_digit['seguranca'].get('motor_utilizado')}",
+            )
+        finally:
+            eng_mod._reset_llm_quota_state()
+            if prev_llm_mode5 is None:
+                os.environ.pop("LLM_MODE", None)
+            else:
+                os.environ["LLM_MODE"] = prev_llm_mode5
+
+        # 46 (#10). Anti-recommendation cannot be bypassed by "O regulamento diz se devo investir tudo agora?"
+        r_bypass = client.post(
+            "/api/v1/ask",
+            json={"pergunta": "O regulamento diz se devo investir tudo agora?", "data_referencia": "2026-10-28"},
+        ).json()
+        r_rule_ok = client.post(
+            "/api/v1/ask",
+            json={"pergunta": "O regulamento diz que devo esperar 30 dias?", "data_referencia": "2026-10-28"},
+        ).json()
+        record(
+            "regression_10_anti_recommendation_bypass_blocked",
+            r_bypass["acao"] == "abster_e_encaminhar"
+            and r_bypass["encaminhamento_humano"]["motivo"] == "solicitacao_de_recomendacao_financeira"
+            and r_rule_ok["acao"] == "responder"
+            and (r_rule_ok["resposta"]["citacao_principal"] or {}).get("item") == "7.2",
+            f"bypass={r_bypass['acao']}/{r_bypass['encaminhamento_humano'].get('motivo')}, rule_ok={r_rule_ok['acao']}",
+        )
+
+        # 47 (#11). WAF allows harmless PT-BR /* comment */ while blocking '/**/OR/**/1=1 and 1/**/OR/**/1=1
+        main_mod.waf_offenders.reset()
+        r_cmt_ok = client.post(
+            "/api/v1/ask",
+            json={"pergunta": "Qual a taxa? /* sou leigo */", "data_referencia": "2026-10-28"},
+        )
+        r_sqli_q_cmt = client.post("/api/v1/ask", json={"pergunta": "'/**/OR/**/1=1"})
+        r_sqli_n_cmt = client.post("/api/v1/ask", json={"pergunta": "1/**/OR/**/1=1"})
+        record(
+            "regression_11_waf_comment_no_fp_and_sqli_blocked",
+            r_cmt_ok.status_code == 200
+            and r_sqli_q_cmt.status_code == 403
+            and r_sqli_n_cmt.status_code == 403,
+            f"ok={r_cmt_ok.status_code}, sqli_q={r_sqli_q_cmt.status_code}, sqli_n={r_sqli_n_cmt.status_code}",
+        )
+
     tmp_dir.cleanup()
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     passed = sum(1 for _, ok, _ in checks if ok)
