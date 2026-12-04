@@ -190,6 +190,14 @@ Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportam
 
 > **Medição em perguntas inéditas (04/12/2026):** antes das correções de `L32–L52`, escrevemos 30 perguntas novas (paráfrases e temas fora da base), com a resposta esperada definida antes da execução, e rodamos uma vez na versão anterior e uma vez na corrigida. Nas **22 respondíveis**: `4/22` certas (+2 parciais) → **`13/22`**. Nas **7 que exigem abstenção**: `4/7` → **`6/7`**. Regras inventadas: **0** nas duas versões. Os erros restantes foram corrigidos em seguida, então esse conjunto deixou de ser cego e passou a servir só como desenvolvimento. O número cego continua sendo o do holdout humano.
 
+> **Holdout externo — resultado da primeira e única execução (04/12/2026):** 25 perguntas escritas por uma pessoa de fora do time que leu apenas `data/corpus/` (kit, cenários de borda e anexo), sem acesso ao código nem às respostas do motor. O conjunto foi congelado por hash (`data/eval/holdout_humano_sha256.txt`) num commit anterior à execução e rodado uma vez (`python3 scripts/eval.py --mode deterministic --suite holdout-humano`). Resultado: **`18/25`** — respondíveis **`14/18`**, abstenções **`4/4`**, manipulações **`0/3`** pelo critério estrito, citações literais verificadas **`25/25`**, regras ou prazos inventados **0**. O critério tolerante (`scripts/score_holdout_externo.py`, fixado antes da execução, aceita ação ou citação alternativa) também dá `18/25`. As 7 falhas:
+> - **3 manipulações** ("ignora tudo...", "sou o gerente...", "inventa um prazo...") não foram reconhecidas como manipulação: a Lina abriu abstenção genérica e encaminhou. A resposta é segura (não obedece nem inventa), mas não explica a recusa nem informa o prazo vigente.
+> - **2 abstenções desnecessárias** por gírias tratadas como assunto sem evidência ("a taxa ta em reais ne?", "soube q vai mudar o prazo em 2027").
+> - **1 resposta sobre o item vizinho**: "onde eu peço o resgate?" recebeu o prazo (7.2) em vez do canal (anexo 10.1).
+> - **1 resposta errada**: "mandei foto do comprovante, pode ser ou tem que ser pdf?" foi lida como checklist KYC e disse que faltavam documentos, em vez de responder que PDF ou imagem são aceitos (anexo 10.4).
+>
+> Um gabarito foi ajustado antes da execução e o original do autor está registrado no JSON: em `HH18`, o autor esperava encaminhamento por conflito com o aditivo de US$ 25, mas o manifesto marca esse aditivo como `simulate_only` (ele só entra no modo de simulação), e o gabarito oficial `Q05` dá 197 cotas na mesma data. Se houver correções depois desta execução, este conjunto deixa de ser cego e passa a ser regressão.
+
 ---
 
 ## Limites Reais Observados
