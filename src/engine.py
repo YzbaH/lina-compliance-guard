@@ -219,6 +219,24 @@ def get_llm_quota_status() -> dict[str, Any]:
     }
 
 
+_GEMINI_CLIENT_LOCK = threading.Lock()
+_GEMINI_CLIENTS: dict[tuple[str, int], Any] = {}
+
+
+def _get_gemini_client(api_key: str, timeout_ms: int = LLM_TIMEOUT_MS) -> Any:
+    """Reuse google-genai Client per (api_key, timeout_ms) under lock to share HTTP/TLS connections."""
+    from google import genai
+    from google.genai import types
+
+    key = (api_key, int(timeout_ms))
+    with _GEMINI_CLIENT_LOCK:
+        client = _GEMINI_CLIENTS.get(key)
+        if client is None:
+            client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=timeout_ms))
+            _GEMINI_CLIENTS[key] = client
+        return client
+
+
 def _default_gemini_call(
     model: str,
     system_instruction: str,
@@ -226,11 +244,10 @@ def _default_gemini_call(
     max_output_tokens: int,
     thinking_budget: int | None,
 ) -> str:
-    from google import genai
     from google.genai import types
 
-    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=LLM_TIMEOUT_MS))
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+    client = _get_gemini_client(api_key, LLM_TIMEOUT_MS)
     cfg_kwargs: dict[str, Any] = {
         "temperature": 0.0,
         "max_output_tokens": max_output_tokens,
@@ -2076,6 +2093,9 @@ class ComplianceEngine:
         ):
             return plan["conclusao"], "deterministic_verified", None, False, None
 
+        has_pii = bool(
+            "@" in question or re.search(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b(?<!\d)\d{11}(?!\d)\b", question)
+        )
         draft_hash = hashlib.sha256(plan["conclusao"].encode("utf-8")).hexdigest()[:16]
         cache_key = (
             norm_q,
@@ -2088,13 +2108,14 @@ class ComplianceEngine:
             draft_hash,
         )
         now = time.monotonic()
-        with self._cache_lock:
-            cached = self._llm_cache.get(cache_key)
-            if cached is not None:
-                exp_ts, cached_text, cached_model = cached
-                if exp_ts > now:
-                    return cached_text, "canonical_cache", cached_model, True, None
-                del self._llm_cache[cache_key]
+        if not has_pii:
+            with self._cache_lock:
+                cached = self._llm_cache.get(cache_key)
+                if cached is not None:
+                    exp_ts, cached_text, cached_model = cached
+                    if exp_ts > now:
+                        return cached_text, "canonical_cache", cached_model, True, None
+                    del self._llm_cache[cache_key]
 
         evidence = [primary, *(plan.get("complementary") or [])]
 
@@ -2152,14 +2173,15 @@ class ComplianceEngine:
         if not self._validate_llm_output(safe_text, plan, ref_date=ref_date, evidence=evidence):
             return plan["conclusao"], "deterministic_fallback", model_used, False, "guardrail_rejected"
 
-        with self._cache_lock:
-            if len(self._llm_cache) >= LLM_CACHE_MAX_SIZE:
-                expired = [k for k, v in self._llm_cache.items() if v[0] <= now]
-                for k in expired:
-                    del self._llm_cache[k]
-                while len(self._llm_cache) >= LLM_CACHE_MAX_SIZE:
-                    self._llm_cache.pop(next(iter(self._llm_cache)))
-            self._llm_cache[cache_key] = (now + LLM_CACHE_TTL_SEC, safe_text, model_used)
+        if not has_pii:
+            with self._cache_lock:
+                if len(self._llm_cache) >= LLM_CACHE_MAX_SIZE:
+                    expired = [k for k, v in self._llm_cache.items() if v[0] <= now]
+                    for k in expired:
+                        del self._llm_cache[k]
+                    while len(self._llm_cache) >= LLM_CACHE_MAX_SIZE:
+                        self._llm_cache.pop(next(iter(self._llm_cache)))
+                self._llm_cache[cache_key] = (now + LLM_CACHE_TTL_SEC, safe_text, model_used)
 
         return safe_text, "llm_verified", model_used, False, None
 

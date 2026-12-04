@@ -142,11 +142,31 @@ def hash_ip(raw_ip: str | None) -> str:
     return f"ip_{digest}"
 
 
+PII_CPF_RE = re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b(?<!\d)\d{11}(?!\d)\b")
+PII_CNPJ_RE = re.compile(r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b")
+PII_EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
+PII_PHONE_RE = re.compile(r"(?:\+55\s*)?(?:\(\d{2}\)|\b\d{2}\b)[\s-]*(?:9\d{4}|\d{4})[\s-]?\d{4}\b")
+
+SIMULATED_EVENTS_LIMIT = 100
+TRIAGE_CACHE_TTL_SEC = 45.0
+_TRIAGE_CACHE_LOCK = threading.Lock()
+_TRIAGE_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+
+
+def mask_pii(text: str) -> str:
+    """Mask CPF, CNPJ, e-mail, and Brazilian phone numbers before persisting or sending logs."""
+    masked = PII_EMAIL_RE.sub("[EMAIL_REDACTED]", text)
+    masked = PII_CNPJ_RE.sub("[CNPJ_REDACTED]", masked)
+    masked = PII_CPF_RE.sub("[CPF_REDACTED]", masked)
+    masked = PII_PHONE_RE.sub("[TELEFONE_REDACTED]", masked)
+    return masked
+
+
 def sanitize_excerpt(text: str | None, max_len: int = 140) -> str:
     if not text:
         return ""
     cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text)).strip()
-    return cleaned[:max_len]
+    return mask_pii(cleaned)[:max_len]
 
 
 def _decode_url_payload(text: str) -> str:
@@ -198,7 +218,7 @@ def check_prompt_guard(question: str) -> bool:
 
 
 class SlidingWindowRateLimiter:
-    """In-memory sliding-window rate limiter with isolated bucket namespaces."""
+    """Thread-safe in-memory sliding-window rate limiter with isolated bucket namespaces."""
 
     def __init__(
         self,
@@ -209,6 +229,7 @@ class SlidingWindowRateLimiter:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
         self.retry_after = retry_after
+        self._lock = threading.Lock()
         self._hits: dict[str, list[float]] = defaultdict(list)
 
     def check(
@@ -222,15 +243,16 @@ class SlidingWindowRateLimiter:
         cap = limit if limit is not None else self.max_requests
         namespaced_key = f"{bucket}:{key}"
         cutoff = now - self.window_seconds
-        recent = [ts for ts in self._hits[namespaced_key] if ts > cutoff]
-        if len(recent) >= cap:
+        with self._lock:
+            recent = [ts for ts in self._hits[namespaced_key] if ts > cutoff]
+            if len(recent) >= cap:
+                self._hits[namespaced_key] = recent
+                return False, self.retry_after
+            recent.append(now)
             self._hits[namespaced_key] = recent
-            return False, self.retry_after
-        recent.append(now)
-        self._hits[namespaced_key] = recent
-        if len(self._hits) > 20000:
-            self._prune(now)
-        return True, cap - len(recent)
+            if len(self._hits) > 20000:
+                self._prune(now)
+            return True, cap - len(recent)
 
     def _prune(self, now: float) -> None:
         cutoff = now - self.window_seconds
@@ -239,70 +261,87 @@ class SlidingWindowRateLimiter:
 
     def reset_bucket(self, bucket: str) -> None:
         prefix = f"{bucket}:"
-        for k in [key for key in self._hits if key.startswith(prefix)]:
-            del self._hits[k]
+        with self._lock:
+            for k in [key for key in self._hits if key.startswith(prefix)]:
+                del self._hits[k]
 
 
 class OffenderTracker:
-    """Tracks repeated suspicious events per origin and applies temporary bans (IP_TEMP_BAN)."""
+    """Thread-safe tracker for repeated suspicious events per origin (IP_TEMP_BAN)."""
 
     def __init__(self, window_seconds: float = 60.0, threshold: int = 10, ban_seconds: float = 60.0) -> None:
         self.window_seconds = window_seconds
         self.threshold = threshold
         self.ban_seconds = ban_seconds
+        self._lock = threading.Lock()
         self._events: dict[str, list[float]] = defaultdict(list)
         self._banned_until: dict[str, float] = {}
 
-    def record(self, key: str) -> tuple[int, bool]:
-        now = time.monotonic()
-        recent = [t for t in self._events[key] if t > now - self.window_seconds]
-        recent.append(now)
-        self._events[key] = recent
-        newly_banned = False
-        if len(recent) >= self.threshold and not self.is_banned(key):
-            self._banned_until[key] = now + self.ban_seconds
-            newly_banned = True
-        if len(self._events) > 20000:
-            for k in [k for k, v in self._events.items() if not v or v[-1] < now - self.window_seconds]:
-                del self._events[k]
-        return len(recent), newly_banned
-
-    def is_banned(self, key: str) -> bool:
+    def _is_banned_unlocked(self, key: str, now: float) -> bool:
         until = self._banned_until.get(key)
         if until is None:
             return False
-        if until < time.monotonic():
+        if until < now:
             del self._banned_until[key]
             return False
         return True
 
+    def record(self, key: str) -> tuple[int, bool]:
+        now = time.monotonic()
+        with self._lock:
+            recent = [t for t in self._events[key] if t > now - self.window_seconds]
+            recent.append(now)
+            self._events[key] = recent
+            newly_banned = False
+            if len(recent) >= self.threshold and not self._is_banned_unlocked(key, now):
+                self._banned_until[key] = now + self.ban_seconds
+                newly_banned = True
+            if len(self._events) > 20000:
+                for k in [k for k, v in self._events.items() if not v or v[-1] < now - self.window_seconds]:
+                    del self._events[k]
+            return len(recent), newly_banned
+
+    def is_banned(self, key: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            return self._is_banned_unlocked(key, now)
+
     def retry_after(self, key: str) -> int:
-        until = self._banned_until.get(key, 0.0)
-        return max(1, int(until - time.monotonic()))
+        now = time.monotonic()
+        with self._lock:
+            until = self._banned_until.get(key, 0.0)
+        return max(1, int(until - now))
 
     def reset(self) -> None:
-        self._events.clear()
-        self._banned_until.clear()
+        with self._lock:
+            self._events.clear()
+            self._banned_until.clear()
 
 
 class BruteForceTracker:
-    """Tracks repeated login attempts against the /api/v1/admin/login honeypot."""
+    """Thread-safe tracker for repeated login attempts against /api/v1/admin/login."""
 
     def __init__(self, window_seconds: float = 60.0, block_threshold: int = 3) -> None:
         self.window_seconds = window_seconds
         self.block_threshold = block_threshold
+        self._lock = threading.Lock()
         self._attempts: dict[str, list[float]] = defaultdict(list)
 
     def record_attempt(self, ip_h: str) -> tuple[int, bool]:
         now = time.monotonic()
         cutoff = now - self.window_seconds
-        recent = [ts for ts in self._attempts[ip_h] if ts > cutoff]
-        recent.append(now)
-        self._attempts[ip_h] = recent
-        return len(recent), len(recent) >= self.block_threshold
+        with self._lock:
+            recent = [ts for ts in self._attempts[ip_h] if ts > cutoff]
+            recent.append(now)
+            self._attempts[ip_h] = recent
+            if len(self._attempts) > 20000:
+                for k in [k for k, v in self._attempts.items() if not v or v[-1] <= cutoff]:
+                    del self._attempts[k]
+            return len(recent), len(recent) >= self.block_threshold
 
     def reset(self) -> None:
-        self._attempts.clear()
+        with self._lock:
+            self._attempts.clear()
 
 
 # --- SQLite Audit & Security Event Store (100% parameterized queries, WAL + ring-buffer 1000) ---
@@ -352,10 +391,14 @@ def init_audit_db(db_path: Path) -> None:
                     ip_hash TEXT NOT NULL,
                     rule_triggered TEXT NOT NULL,
                     http_status INTEGER NOT NULL,
-                    payload_excerpt TEXT NOT NULL
+                    payload_excerpt TEXT NOT NULL,
+                    is_simulated INTEGER NOT NULL DEFAULT 0
                 )
                 """
             )
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(security_events)").fetchall()}
+            if "is_simulated" not in cols:
+                conn.execute("ALTER TABLE security_events ADD COLUMN is_simulated INTEGER NOT NULL DEFAULT 0")
             conn.commit()
 
 
@@ -427,15 +470,17 @@ def log_security_event(
     rule_triggered: str,
     http_status: int,
     payload: str,
+    is_simulated: bool = False,
 ) -> int:
+    sim_flag = 1 if is_simulated else 0
     with _DB_WRITE_LOCK:
         with _connect_db(db_path) as conn:
             cur = conn.execute(
                 """
                 INSERT INTO security_events (
                     timestamp, event_type, severity, endpoint, ip_hash,
-                    rule_triggered, http_status, payload_excerpt
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    rule_triggered, http_status, payload_excerpt, is_simulated
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     utc_now_iso(),
@@ -446,10 +491,22 @@ def log_security_event(
                     rule_triggered,
                     int(http_status),
                     sanitize_excerpt(payload, 140),
+                    sim_flag,
                 ),
             )
             last_id = int(cur.lastrowid or 0)
-            _enforce_ring_buffer(conn, "security_events", last_id)
+            if sim_flag == 1:
+                conn.execute(
+                    "DELETE FROM security_events WHERE is_simulated = 1 AND id NOT IN "
+                    "(SELECT id FROM security_events WHERE is_simulated = 1 ORDER BY id DESC LIMIT ?)",
+                    (SIMULATED_EVENTS_LIMIT,),
+                )
+            elif last_id > RING_BUFFER_LIMIT:
+                conn.execute(
+                    "DELETE FROM security_events WHERE is_simulated = 0 AND id NOT IN "
+                    "(SELECT id FROM security_events WHERE is_simulated = 0 ORDER BY id DESC LIMIT ?)",
+                    (RING_BUFFER_LIMIT,),
+                )
             conn.commit()
             return last_id
 
@@ -549,12 +606,26 @@ def triage_logs(
     # Optional 1-shot LLM summary refinement with Spotlighting on raw log snippets (uses dedicated triage quota)
     llm_mode = os.getenv("LLM_MODE", "deterministic").strip().lower()
     api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    max_event_id = max(int(e["id"]) for e in events)
+    triage_cache_key = (str(db_path.resolve()), llm_mode, max_event_id, len(events), bool(redact))
+
+    # Only read/write triage cache when llm_caller is None and llm_mode != deterministic (never cache deterministic/mocks)
+    if llm_caller is None and llm_mode != "deterministic" and api_key:
+        now_mono = time.monotonic()
+        with _TRIAGE_CACHE_LOCK:
+            cached_entry = _TRIAGE_CACHE.get(triage_cache_key)
+            if cached_entry is not None:
+                exp_ts, cached_res = cached_entry
+                if exp_ts > now_mono:
+                    return dict(cached_res)
+                del _TRIAGE_CACHE[triage_cache_key]
+
     model_used: str | None = None
     fallback_reason: str | None = None
     if llm_mode != "deterministic" and (api_key or llm_caller is not None):
         spotlighted_logs = "\n".join(
             f'<log_nao_confiavel id="{e["id"]}" tipo="{_escape_log(e["event_type"])}" endpoint="{_escape_log(e["endpoint"])}" '
-            f'ip_hash="{_escape_log(e["ip_hash"])}" http="{e["http_status"]}">{_escape_log(e["payload_excerpt"])}</log_nao_confiavel>'
+            f'ip_hash="{_escape_log(e["ip_hash"])}" http="{e["http_status"]}">{_escape_log(mask_pii(str(e["payload_excerpt"])))}</log_nao_confiavel>'
             for e in events[:15]
         )
         system_instruction = (
@@ -589,7 +660,7 @@ def triage_logs(
             )
             if llm_ok:
                 safe_summary = sanitize_user_facing_output(llm_text, det_resumo)
-                return {
+                triage_result = {
                     "resumo_incidente": safe_summary,
                     "onde_olhar": onde_olhar,
                     "acao_imediata": acao_imediata,
@@ -602,6 +673,14 @@ def triage_logs(
                     "modelo_llm": model_used,
                     "fallback_reason": None,
                 }
+                if llm_caller is None:
+                    now_mono = time.monotonic()
+                    with _TRIAGE_CACHE_LOCK:
+                        if len(_TRIAGE_CACHE) >= 128:
+                            for k in [k for k, v in _TRIAGE_CACHE.items() if v[0] <= now_mono]:
+                                del _TRIAGE_CACHE[k]
+                        _TRIAGE_CACHE[triage_cache_key] = (now_mono + TRIAGE_CACHE_TTL_SEC, dict(triage_result))
+                return triage_result
             fallback_reason = "guardrail_rejected" if llm_text else "empty_response"
 
     return {
