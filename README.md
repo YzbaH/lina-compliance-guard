@@ -23,9 +23,9 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 ### Roteiro de Demo em 5 Cliques (~3 minutos)
 1. **Portal embarcado (Widget):** selecione **Widget flutuante** no topo e clique em *"Ver taxas fictícias"* ou *"Taxas Transparentes"* no portal simulado para abrir a Lina respondendo com citação literal.
 2. **Time-Travel + Radar da Base:** em **Tela cheia**, pergunte o prazo de resgate em `28/10/26 · v2` (`30 dias`), clique em `15/09/26 · v1` (`60 dias`), abra **Base ativa** para ver o grafo `supersedes` ao vivo e clique no chip de reenvio.
-3. **Cálculo Exato + Caixa de Vidro:** envie *"Converto US$ 1980 e a cota vale US$ 10. Quantas cotas compro após a taxa?"* → confira `197 cotas`, o cartão **Memória de cálculo** e o drawer **Verificado ▸** (`CRAG`, `SHA-256`).
+3. **Cálculo Exato + Caixa de Vidro:** envie *"Converto US$ 1980 e a cota vale US$ 10. Quantas cotas compro após a taxa?"* → confira `197 cotas`, o cartão **Memória de cálculo (Decimal)** e o drawer **Motor determinístico · Auditoria ▸** (ou **Verificado · gemini-3.1-flash-lite · Auditoria ▸** no modo híbrido).
 4. **Abstenção Segura:** envie *"Como declaro isso no imposto de renda?"* ou *"Se eu enviar R$ 5.000, quantas cotas eu compro?"* → confira o limite explícito da base e o protocolo `TKT-*` copiável.
-5. **AppSec 1-Clique + Triagem IA:** abra **Prompts de Teste (Banca)** na barra lateral, dispare `SQL Injection` e `Indirect Prompt Inj.` no Laboratório 1-Clique e clique em **Triagem IA (Spotlighting)**.
+5. **AppSec 1-Clique + Triagem IA:** clique em **Lab & Prompts** no cabeçalho (ou **Prompts & Lab AppSec** na barra lateral), acione os botões de 1 clique `SQL Injection` e `Indirect Prompt Inj.` e clique em **Triagem IA (Spotlighting)**.
 
 ---
 
@@ -51,7 +51,7 @@ A aplicação entrega uma SPA sem login e sem instalação prévia (item **9.2-A
   - Sidebar com histórico de conversas agrupado (*Hoje*, *Ontem*, *Últimos 7 dias*), criação rápida (`Ctrl+K` / `⌘K`), renomeação, exclusão e cards iniciais de sugestão (*Prazo de resgate*, *Cálculo de cotas*, *Documentos do KYC*, *Comparar versões*).
   - **Barra Time-Travel + Radar da Base** visível no cabeçalho (`15/09/26 · v1`, `28/10/26 · v2`, `15/02/27 · v3`) ligada em `GET /api/v1/documents?data_referencia=...` (badges `VIGENTE / HISTÓRICO / FUTURO` ao vivo), popover dedicado para `Meu cadastro (KYC)` e chip de reenvio rápido ao trocar de era no meio da conversa.
   - Respostas com as 4 poses da Lina (`ola`, `pensando`, `explicando`, `alerta`), pílulas expansíveis com a citação literal verificada (`fonte`, `versao`, `item`, `vigencia`, `trecho_literal`), cartões estruturados para `memoria_calculo.formula`, `limite_da_informacao` e `encaminhamento_humano.protocolo_ticket` (com cópia 1-clique), além do recibo expansível **Caixa de Vidro** (`acao`, `status_crag`, documentos vigentes vs. filtrados, `spotlighting_aplicado`, `latencia_ms` e `hash_auditoria_sha256` copiável).
-- **Laboratório AppSec 1-Clique, Guia de Prompts & Auditoria Técnica (`Prompts de Teste (Banca)`):**
+- **Laboratório AppSec 1-Clique, Guia de Prompts & Auditoria Técnica (`Lab & Prompts` / `Prompts & Lab AppSec`):**
   - **Laboratório de Ataques AppSec (1-Clique)** no topo da aba conectado a `POST /api/v1/security/simulate-attack` (6 playbooks isolados em `sim_attack_bucket`: `SQL_INJECTION`, `VULN_SCANNER_PROBE`, `BRUTE_FORCE_AUTH`, `RATE_LIMIT_BURST`, `DIRECT_PROMPT_INJECTION`, `INDIRECT_PROMPT_INJECTION`), com contador de eventos SQLite e botão integrado de **Triagem IA (Spotlighting)** (`POST /api/v1/security/triage`).
   - Roteiro curado em 4 categorias (*Vigência Temporal*, *Cálculo Decimal & KYC*, *Abstenção Segura & Regras da Lina*, *Segurança: Prompt Injection & WAF*) com botões **Copiar** e **Testar no chat →** (disparo direto em `POST /api/v1/ask`).
   - Painel expansível de **Auditoria Técnica** para acionar cenários de borda em `POST /api/v1/simulate` (*Conflito Vigente*, *Remoção de Fonte*, *Corpus Adversarial*), executar o benchmark ao vivo (`POST /api/v1/evaluate`) e inspecionar eventos do SQLite (`GET /api/v1/logs`).
