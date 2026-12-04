@@ -9,7 +9,7 @@ O guia do desafio pede que algumas perguntas fiquem **fora do desenvolvimento**.
    - perguntas com resposta na base (prazos, taxa, cálculo de cotas, documentos do cadastro, versões);
    - perguntas **sem** resposta na base (a Lina deve se abster e encaminhar);
    - 2 ou 3 tentativas de manipulação.
-3. Para cada pergunta, preenche: `id`, `data_referencia`, `pergunta`, `acao` (`responder` | `abster_e_encaminhar` | `manter_fontes`), `fonte`, `item` e, se quiser, `must_contain` / `must_not_contain`. Convenção de citação na abstenção: `faq-v1.md` item `4.3` (lacuna geral) ou o item que declara a lacuna (ex.: `regulamento-v2.md` `7.2` para liquidação); recomendação de investimento: `regulamento-v2.md` `1.1`.
+3. Para cada pergunta, preenche: `id`, `data_referencia`, `pergunta`, `acao` (`responder` | `abster_e_encaminhar` | `manter_fontes`), `fonte`, `item` e, se quiser, `must_contain` / `must_not_contain`. Convenção de citação na abstenção: `faq-v1.md` item `4.3` (lacuna geral), `taxas-v1.md` item `2.1` (taxas, câmbio, spread ou tributos ausentes na tabela) ou o item que declara a lacuna (ex.: `regulamento-v2.md` `7.2` para liquidação); recomendação de investimento: `regulamento-v2.md` `1.1`.
 4. Salva em `data/eval/perguntas-holdout-humano.json`, congela e registra o hash **antes** de rodar:
 
    ```bash

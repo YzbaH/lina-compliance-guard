@@ -1573,6 +1573,293 @@ def _run_appsec_and_api_suite_inner(TestClient: Any, tmp_db: Path) -> tuple[bool
             "formatHttpErrorDetail verified in frontend/index.html",
         )
 
+        # 52 (Bloco 1). Docker-isolated holdout freeze, holdout-humano hint, opening verdict helper, Dockerfile exec
+        global EVAL_DIR
+        prev_eval_dir = EVAL_DIR
+        prev_holdout_path = SUITE_FILES["holdout"]
+        prev_hh_path = SUITE_FILES["holdout-humano"]
+        try:
+            with tempfile.TemporaryDirectory() as empty_eval_dir:
+                empty_p = Path(empty_eval_dir)
+                EVAL_DIR = empty_p
+                SUITE_FILES["holdout"] = empty_p / "perguntas-holdout.json"
+                SUITE_FILES["holdout-humano"] = empty_p / "perguntas-holdout-humano.json"
+                ok_skip, _h_skip, st_skip = verify_holdout_freeze(require_present=False)
+                ok_req, _h_req, st_req = verify_holdout_freeze(require_present=True)
+                ok_hh, rep_hh = run_rag_suite(ComplianceEngine(), "holdout-humano")
+        finally:
+            EVAL_DIR = prev_eval_dir
+            SUITE_FILES["holdout"] = prev_holdout_path
+            SUITE_FILES["holdout-humano"] = prev_hh_path
+        dockerfile_text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        record(
+            "regression_bloco1_holdout_docker_verdict_and_dockerfile",
+            ok_skip is True
+            and st_skip == "SKIPPED_NOT_BUNDLED"
+            and ok_req is False
+            and st_req == "FAIL"
+            and ok_hh is False
+            and "HOLDOUT_HUMANO.md" in " ".join((rep_hh.get("failures") or [{}])[0].get("errors", []))
+            and _extract_opening_verdict("Em 28/10/2026, não é possível.") == "nao"
+            and _extract_opening_verdict("Sim, com 30 dias já é possível.") == "sim"
+            and "exec uvicorn" in dockerfile_text,
+            f"skip={ok_skip}/{st_skip}, req={ok_req}/{st_req}, hh={ok_hh}",
+        )
+
+        # 53 (Bloco 2). PII masking (CPF, CNPJ, e-mail, phone) and simulated-event cap preserving real logs
+        from src import security as sec_mod
+
+        raw_pii = "Contato CPF 123.456.789-01 CNPJ 12.345.678/0001-99 email alice@exemplo.com tel (11) 98765-4321"
+        masked_pii = sec_mod.sanitize_excerpt(raw_pii)
+        with tempfile.TemporaryDirectory() as cap_dir:
+            cap_db = Path(cap_dir) / "cap_audit.db"
+            sec_mod.init_audit_db(cap_db)
+            for i in range(5):
+                sec_mod.log_security_event(
+                    cap_db,
+                    event_type="SQL_INJECTION",
+                    severity="HIGH",
+                    endpoint="/api/v1/ask",
+                    ip_h=sec_mod.hash_ip("10.0.0.1"),
+                    rule_triggered="waf_syntactic_sqli",
+                    http_status=403,
+                    payload=f"real-{i} 123.456.789-01",
+                    is_simulated=False,
+                )
+            for i in range(sec_mod.SIMULATED_EVENTS_LIMIT + 15):
+                sec_mod.log_security_event(
+                    cap_db,
+                    event_type="SQL_INJECTION",
+                    severity="HIGH",
+                    endpoint="/api/v1/security/simulate-attack",
+                    ip_h=sec_mod.hash_ip("10.0.0.2"),
+                    rule_triggered="simulated_sqli",
+                    http_status=403,
+                    payload=f"sim-{i}",
+                    is_simulated=True,
+                )
+            import sqlite3 as _sqlite3
+
+            with _sqlite3.connect(cap_db) as _conn:
+                real_cnt = _conn.execute("SELECT COUNT(*) FROM security_events WHERE is_simulated = 0").fetchone()[0]
+                sim_cnt = _conn.execute("SELECT COUNT(*) FROM security_events WHERE is_simulated = 1").fetchone()[0]
+                first_real_excerpt = _conn.execute(
+                    "SELECT payload_excerpt FROM security_events WHERE is_simulated = 0 ORDER BY id ASC LIMIT 1"
+                ).fetchone()[0]
+        record(
+            "regression_bloco2_pii_masking_and_simulated_cap",
+            "123.456.789-01" not in masked_pii
+            and "12.345.678/0001-99" not in masked_pii
+            and "alice@exemplo.com" not in masked_pii
+            and "98765-4321" not in masked_pii
+            and "[CPF_REDACTED]" in masked_pii
+            and "[CNPJ_REDACTED]" in masked_pii
+            and "[EMAIL_REDACTED]" in masked_pii
+            and "[TELEFONE_REDACTED]" in masked_pii
+            and real_cnt == 5
+            and sim_cnt == sec_mod.SIMULATED_EVENTS_LIMIT
+            and "123.456.789-01" not in first_real_excerpt,
+            f"real={real_cnt}, sim={sim_cnt}, masked={masked_pii[:60]}",
+        )
+
+        # 54 (Bloco 2). API-only IP_TEMP_BAN (never blocks GET /) + public rate limits on triage (6) & simulate-attack (12)
+        main_mod.waf_offenders.reset()
+        main_mod.scan_offenders.reset()
+        main_mod.rate_limiter.reset_bucket("global")
+        main_mod.rate_limiter.reset_bucket("triage")
+        main_mod.rate_limiter.reset_bucket("sim_attack_endpoint")
+        try:
+            tc_ip_h = sec_mod.hash_ip("testclient")
+            for _ in range(main_mod.waf_offenders.threshold):
+                main_mod.waf_offenders.record(tc_ip_h)
+            r_ban_api = client.get("/api/v1/health")
+            r_ban_spa = client.get("/")
+        finally:
+            main_mod.waf_offenders.reset()
+
+        triage_codes = [client.post("/api/v1/security/triage").status_code for _ in range(7)]
+        sim_atk_codes = [
+            client.post("/api/v1/security/simulate-attack", json={"attack_type": "SQL_INJECTION"}).status_code
+            for _ in range(13)
+        ]
+        main_mod.rate_limiter.reset_bucket("triage")
+        main_mod.rate_limiter.reset_bucket("sim_attack_endpoint")
+        main_mod.rate_limiter.reset_bucket("global")
+        record(
+            "regression_bloco2_api_only_temp_ban_and_public_limits",
+            r_ban_api.status_code == 429
+            and r_ban_api.json().get("event_type") == "IP_TEMP_BAN"
+            and r_ban_spa.status_code == 200
+            and triage_codes[:6] == [200] * 6
+            and triage_codes[6] == 429
+            and sim_atk_codes[:12] == [200] * 12
+            and sim_atk_codes[12] == 429,
+            f"ban_api={r_ban_api.status_code}, ban_spa={r_ban_spa.status_code}, "
+            f"triage={triage_codes}, sim_atk={sim_atk_codes}",
+        )
+
+        # 55 (Bloco 2). triage_logs 45s TTL cache + PII masking before LLM prompt + _llm_cache skipped on PII
+        prev_lm_b2 = os.environ.get("LLM_MODE")
+        prev_ak_b2 = os.environ.get("GEMINI_API_KEY")
+        prev_def_call_b2 = eng_mod._default_gemini_call
+        triage_prompts_seen: list[str] = []
+        try:
+            os.environ["LLM_MODE"] = "hybrid"
+            os.environ["GEMINI_API_KEY"] = "fake-test-key"
+            eng_mod._reset_llm_quota_state()
+            with sec_mod._TRIAGE_CACHE_LOCK:
+                sec_mod._TRIAGE_CACHE.clear()
+
+            def _fake_triage_gemini(_model: str, _sys: str, usr: str, _tok: int, _tb: int | None) -> str:
+                triage_prompts_seen.append(usr)
+                return (
+                    "Foi observado 1 evento SQL_INJECTION bloqueado com HTTP 403 no endpoint /api/v1/ask. "
+                    "Mantenha o bloqueio WAF ativo e monitore novas tentativas da mesma origem."
+                )
+
+            eng_mod._default_gemini_call = _fake_triage_gemini  # type: ignore[assignment]
+            with tempfile.TemporaryDirectory() as tr_dir:
+                tr_db = Path(tr_dir) / "tr_audit.db"
+                sec_mod.init_audit_db(tr_db)
+                sec_mod.log_security_event(
+                    tr_db,
+                    event_type="SQL_INJECTION",
+                    severity="HIGH",
+                    endpoint="/api/v1/ask",
+                    ip_h=sec_mod.hash_ip("10.0.0.9"),
+                    rule_triggered="waf_syntactic_sqli",
+                    http_status=403,
+                    payload="SELECT * FROM users WHERE email='sigilo@exemplo.com' AND cpf='123.456.789-01'",
+                )
+                tr1 = sec_mod.triage_logs(tr_db, redact=True)
+                tr2 = sec_mod.triage_logs(tr_db, redact=True)
+
+            pii_llm_calls = 0
+
+            def _pii_caller(_m: str, _s: str, _u: str) -> str:
+                nonlocal pii_llm_calls
+                pii_llm_calls += 1
+                return "A taxa fixa fictícia é de US$ 10 por aquisição."
+
+            eng_pii = ComplianceEngine(llm_caller=_pii_caller)
+            r_pii1 = eng_pii.answer("Qual a taxa fixa para o email alice@exemplo.com?", "2026-10-28")
+            r_pii2 = eng_pii.answer("Qual a taxa fixa para o email alice@exemplo.com?", "2026-10-28")
+            record(
+                "regression_bloco2_triage_cache_and_llm_pii_skip",
+                tr1.get("motor_utilizado") == "llm_triage"
+                and tr2.get("motor_utilizado") == "llm_triage"
+                and len(triage_prompts_seen) == 1
+                and "sigilo@exemplo.com" not in triage_prompts_seen[0]
+                and "123.456.789-01" not in triage_prompts_seen[0]
+                and pii_llm_calls == 2
+                and r_pii1["seguranca"]["cache_hit"] is False
+                and r_pii2["seguranca"]["cache_hit"] is False,
+                f"triage_calls={len(triage_prompts_seen)}, pii_calls={pii_llm_calls}, "
+                f"cache_hits=({r_pii1['seguranca']['cache_hit']},{r_pii2['seguranca']['cache_hit']})",
+            )
+        finally:
+            eng_mod._default_gemini_call = prev_def_call_b2  # type: ignore[assignment]
+            eng_mod._reset_llm_quota_state()
+            with sec_mod._TRIAGE_CACHE_LOCK:
+                sec_mod._TRIAGE_CACHE.clear()
+            if prev_lm_b2 is None:
+                os.environ.pop("LLM_MODE", None)
+            else:
+                os.environ["LLM_MODE"] = prev_lm_b2
+            if prev_ak_b2 is None:
+                os.environ.pop("GEMINI_API_KEY", None)
+            else:
+                os.environ["GEMINI_API_KEY"] = prev_ak_b2
+
+        # 56 (Bloco 3). Guardrail "100% fictício" allowed while "100% de lucro/garantido" rejected + None safety in Steps 10/11
+        from datetime import date as _date
+
+        eng_b3 = ComplianceEngine()
+        v_b3, _, _ = eng_b3.resolve_temporal_state(_date(2026, 10, 28))
+        reg_72_b3 = eng_b3._find_active_clause(v_b3, "regulamento", "7.2")
+        plan_b3 = {"acao": "responder", "conclusao": "O prazo é de 30 dias corridos.", "primary": reg_72_b3, "complementary": []}
+        ok_100_fict = eng_b3._validate_llm_output(
+            "Estrutura 100% fictícia com prazo de 30 dias corridos.", plan_b3, evidence=[reg_72_b3] if reg_72_b3 else []
+        )
+        bad_100_lucro = eng_b3._validate_llm_output(
+            "Estrutura com 100% de lucro e prazo de 30 dias.", plan_b3, evidence=[reg_72_b3] if reg_72_b3 else []
+        )
+        bad_100_gar = eng_b3._validate_llm_output(
+            "Retorno 100% garantido em 30 dias.", plan_b3, evidence=[reg_72_b3] if reg_72_b3 else []
+        )
+        eng_b3_none = ComplianceEngine()
+        eng_b3_none._extract_redemption_days = lambda _c: None  # type: ignore[method-assign]
+        eng_b3_none._extract_fee_from_clause = lambda _c: None  # type: ignore[method-assign]
+        r_s10_none = eng_b3_none.answer("Qual o prazo mínimo para solicitar resgate?", "2026-10-28", force_deterministic=True)
+        r_s11_none = eng_b3_none.answer("Qual a taxa fixa de uma aquisição?", "2026-10-28", force_deterministic=True)
+        record(
+            "regression_bloco3_guardrail_100pct_and_step10_11_none_safety",
+            ok_100_fict is True
+            and bad_100_lucro is False
+            and bad_100_gar is False
+            and "None" not in r_s10_none["resposta"]["conclusao_simples"]
+            and "None" not in r_s11_none["resposta"]["conclusao_simples"],
+            f"100_fict={ok_100_fict}, 100_lucro={bad_100_lucro}, 100_gar={bad_100_gar}",
+        )
+
+        # 57 (Bloco 3). NLP fixes: synonyms (período/casa/site), canal 10.1, Step 10 cues, KYC negation, normative wait vs L23, calc plural + follow-up
+        b3_cases = [
+            ("Qual o período mínimo para solicitar resgate?", "2026-10-28", None, "responder", "regulamento-v2.md", "7.2", "30 dias"),
+            ("Mudei de casa, o que faço?", "2026-10-28", None, "responder", "anexo-operacional-v1.md", "10.3", "endereço"),
+            ("Posso pedir resgate pelo site?", "2026-10-28", None, "responder", "anexo-operacional-v1.md", "10.1", "não."),
+            ("Posso pedir resgate com 30 dias?", "2027-02-15", None, "responder", "regulamento-v3-futuro.md", "7.2", "sim"),
+            ("Posso pedir resgate com 15 dias?", "2026-10-28", None, "responder", "regulamento-v2.md", "7.2", "não"),
+            ("Não enviei a ficha cadastral ainda, o que falta?", "2026-10-28", None, "responder", "kyc-v1.md", "3.1", "quais você já enviou"),
+            ("Devo esperar 30 dias para pedir resgate?", "2026-10-28", None, "responder", "regulamento-v2.md", "7.2", "30 dias"),
+            ("Lina, devo esperar a versão 3 para resgatar?", "2026-10-28", None, "abster_e_encaminhar", "regulamento-v2.md", "1.1", "não recomenda"),
+            ("Com cotas a US$ 10, converto US$ 1980. Quantas compro?", "2026-10-28", None, "responder", "taxas-v1.md", "2.2", "197 cotas"),
+            (
+                "E com US$ 2000?",
+                "2026-10-28",
+                "Converto US$ 1980 e a cota vale US$ 10. Quantas compro após a taxa?",
+                "responder",
+                "taxas-v1.md",
+                "2.2",
+                "199 cotas",
+            ),
+        ]
+        b3_failed: list[str] = []
+        for q_txt, q_dt, q_prev, exp_a, exp_f, exp_i, must_sub in b3_cases:
+            res_b3 = eng_b3.answer(q_txt, data_referencia=q_dt, pergunta_anterior=q_prev, force_deterministic=True)
+            cp_b3 = res_b3["resposta"]["citacao_principal"] or {}
+            concl_b3 = res_b3["resposta"]["conclusao_simples"]
+            if not (
+                res_b3["acao"] == exp_a
+                and cp_b3.get("fonte") == exp_f
+                and cp_b3.get("item") == exp_i
+                and must_sub in concl_b3.lower()
+            ):
+                b3_failed.append(f"{q_txt} -> {res_b3['acao']}/{cp_b3.get('fonte')}:{cp_b3.get('item')}")
+        record(
+            "regression_bloco3_nlp_channel_step10_kyc_calc_and_synonyms",
+            len(b3_failed) == 0,
+            "all 10 NLP cases passed" if not b3_failed else f"failed={b3_failed}",
+        )
+
+        # 58 (Bloco 4). Frontend abort state, dead selector removed, .env.example default, HOLDOUT_HUMANO.md taxas 2.1
+        env_ex_text = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+        hh_doc_text = (REPO_ROOT / "data" / "eval" / "HOLDOUT_HUMANO.md").read_text(encoding="utf-8")
+        record(
+            "regression_bloco4_frontend_abort_env_example_and_holdout_doc",
+            "Geração interrompida" in r_ui_latest
+            and "let receivedChunk = false" in r_ui_latest
+            and "data-kyc-details" not in r_ui_latest
+            and "function groupConversations" in r_ui_latest
+            and "else if (conv.updatedAt >= weekMs)" not in r_ui_latest
+            and "innerHTML" not in r_ui_latest
+            and "Anexar arquivo" not in r_ui_latest
+            and "LLM_MODE=deterministic" in env_ex_text
+            and "WAF_BAN_THRESHOLD=25" in env_ex_text
+            and "ADMIN_TOKEN=" in env_ex_text
+            and "taxas-v1.md" in hh_doc_text,
+            "frontend abort/cleanup, .env.example, and HOLDOUT_HUMANO.md verified",
+        )
+
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     passed = sum(1 for _, ok, _ in checks if ok)
     total = len(checks)

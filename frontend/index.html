@@ -776,7 +776,6 @@
       startOfToday.setHours(0, 0, 0, 0);
       const todayMs = startOfToday.getTime();
       const yesterdayMs = todayMs - DAY;
-      const weekMs = todayMs - 7 * DAY;
 
       const groups = { Hoje: [], Ontem: [], "Últimos 7 dias": [] };
       const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -784,7 +783,6 @@
       for (const conv of sorted) {
         if (conv.updatedAt >= todayMs) groups["Hoje"].push(conv);
         else if (conv.updatedAt >= yesterdayMs) groups["Ontem"].push(conv);
-        else if (conv.updatedAt >= weekMs) groups["Últimos 7 dias"].push(conv);
         else groups["Últimos 7 dias"].push(conv);
       }
       return groups;
@@ -1128,7 +1126,7 @@
           <div className="flex-1 min-w-0">
             {message.content ? (
               <MarkdownContent content={message.content} />
-            ) : (
+            ) : isStreaming ? (
               <div className="flex items-center gap-1.5 py-2 text-sm text-zinc-500 dark:text-zinc-400" aria-live="polite">
                 <span>pensando</span>
                 <span className="inline-flex gap-1">
@@ -1137,6 +1135,8 @@
                   <span className="w-1.5 h-1.5 rounded-full bg-accent typing-dot"></span>
                 </span>
               </div>
+            ) : (
+              <MarkdownContent content="*(Geração interrompida.)*" />
             )}
 
             {/* Subtle Gemini/Claude-style source pills + action bar */}
@@ -2813,11 +2813,6 @@
           }
 
           if (e.key === "Escape") {
-            const openKyc = document.querySelector('details[data-kyc-details="true"][open]');
-            if (openKyc) {
-              openKyc.open = false;
-              return;
-            }
             if (displayModeRef.current === "widget" && widgetOpenRef.current) {
               setWidgetOpen(false);
               requestAnimationFrame(() => launcherRef.current?.focus());
@@ -2856,6 +2851,7 @@
         const controller = new AbortController();
         abortRef.current = controller;
         setIsStreaming(true);
+        let receivedChunk = false;
 
         try {
           await sendMessage({
@@ -2865,6 +2861,7 @@
             previousQuestion,
             signal: controller.signal,
             onChunk: (chunk) => {
+              receivedChunk = true;
               dispatch({ type: "APPEND_TO_MESSAGE", convId, msgId: aiMsgId, chunk });
             },
             onMeta: (meta) => {
@@ -2872,7 +2869,16 @@
             },
           });
         } catch (err) {
-          if (err.name !== "AbortError") {
+          if (err.name === "AbortError") {
+            if (!receivedChunk) {
+              dispatch({
+                type: "APPEND_TO_MESSAGE",
+                convId,
+                msgId: aiMsgId,
+                chunk: "*(Geração interrompida.)*",
+              });
+            }
+          } else {
             dispatch({
               type: "APPEND_TO_MESSAGE",
               convId,
