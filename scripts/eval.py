@@ -159,6 +159,7 @@ def run_rag_suite(
             data_referencia=case["data_referencia"],
             sim=sim,
             modo_simulacao=bool(sim_raw),
+            pergunta_anterior=case.get("pergunta_anterior"),
         )
         motor = res["seguranca"]["motor_utilizado"]
         motors[motor] = motors.get(motor, 0) + 1
