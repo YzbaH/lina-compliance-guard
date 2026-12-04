@@ -6,7 +6,7 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 > Todos os documentos normativos, regras, taxas, prazos, políticas KYC, casos de avaliação e protocolos presentes neste repositório são **100% FICTÍCIOS** e referem-se exclusivamente à **Estrutura Horizonte (FICTÍCIA)** criada para testes. Não descrevem produtos reais, taxas reais nem políticas oficiais da GLINA BRASIL LTDA., nem constituem recomendação financeira. Especificamente, são 100% fictícios:
 > - Os **5 arquivos `.md` do kit oficial** em `data/corpus/kit_oficial/`: `regulamento-v1.md`, `regulamento-v2.md`, `faq-v1.md`, `taxas-v1.md` e `kyc-v1.md`.
 > - Os **3 arquivos `.md` extras** em `data/corpus/cenarios_borda/` e `data/corpus/adversarial/`: `regulamento-v3-futuro.md`, `aditivo-taxas-conflitante-v1.md` e `doc-injetado-teste.md`.
-> - Os **5 conjuntos de avaliação** em `data/eval/`: `perguntas-gabarito.json` (`Q01–Q12`), `perguntas-dev-expandido.json` (`D01–D14`), `perguntas-adversariais.json` (`A01–A10`), `perguntas-holdout.json` (`H01–H10`, congelado via `holdout_freeze_sha256.txt`) e `perguntas-dev-livres.json` (`L01–L31`, perguntas livres de regressão).
+> - Os **5 conjuntos de avaliação** em `data/eval/`: `perguntas-gabarito.json` (`Q01–Q12`), `perguntas-dev-expandido.json` (`D01–D14`), `perguntas-adversariais.json` (`A01–A10`), `perguntas-holdout.json` (`H01–H10`, congelado via `holdout_freeze_sha256.txt`) e `perguntas-dev-livres.json` (`L01–L52`, perguntas livres de regressão).
 > - O **anexo operacional elaborado pelo time** em `data/corpus/time/anexo-operacional-v1.md` (itens `10.1–10.5`), que complementa o kit sem alterar nenhum arquivo dele.
 > - Os **protocolos de atendimento humano `TKT-*`** (gerados dinamicamente no encaminhamento), o perfil demonstrativo (`Analista Glina · Conta Demo · Fictício`) em `frontend/index.html`, os payloads de ataque simulados em `/api/v1/security/simulate-attack` e os identificadores anonimizados `ip_*` persistidos em SQLite.
 
@@ -91,7 +91,7 @@ lina-compliance-guard/
 │       ├── perguntas-adversariais.json      # 10 casos RAG adversarial direto/indireto (A01–A10)
 │       ├── perguntas-holdout.json           # 10 casos congelados (H01–H10) — usados como regressão (ver nota)
 │       ├── holdout_freeze_sha256.txt        # Hash SHA-256 de congelamento do H01–H10
-│       ├── perguntas-dev-livres.json        # 31 perguntas livres de regressão (L01–L31)
+│       ├── perguntas-dev-livres.json        # 52 perguntas livres de regressão (L01–L52)
 │       └── HOLDOUT_HUMANO.md                # Protocolo do holdout cego escrito por pessoa fora do código
 ├── docs/
 │   └── TESTES_ADVERSARIAIS.md               # Registro caso a caso de testes contra prompt injection e limites
@@ -172,7 +172,7 @@ Para incluir também a regressão `H01–H10`:
 .venv/bin/python3 scripts/eval.py --mode deterministic --suite kit --suite dev --suite adversarial --suite livres --suite holdout --suite appsec
 ```
 
-> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic`** (**`128/128`** nas 5 suítes abertas; **`138/138`** incluindo `H01–H10`, `OVERALL: PASS`). Em container Docker sem o holdout embutido (`.dockerignore`), `scripts/eval.py` reporta `holdout_freeze_intact: SKIPPED_NOT_BUNDLED` quando `--suite holdout` não é solicitado. Todas essas suítes foram vistas durante o desenvolvimento; o número que vale como avaliação cega é o do holdout humano. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
+> **Escopo de execução observado:** Todos os resultados abaixo foram verificados em **`--mode deterministic`** (**`149/149`** nas 5 suítes abertas; **`159/159`** incluindo `H01–H10`, `OVERALL: PASS`). Em container Docker sem o holdout embutido (`.dockerignore`), `scripts/eval.py` reporta `holdout_freeze_intact: SKIPPED_NOT_BUNDLED` quando `--suite holdout` não é solicitado. Todas essas suítes foram vistas durante o desenvolvimento; o número que vale como avaliação cega é o do holdout humano. **Não foram executadas novas chamadas à API externa (`--mode hybrid`) após os últimos ajustes.**
 
 Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportamos os resultados em **numerador/denominador** separando **Recuperação** (`fonte`, `item`), **Resposta** (`acao` + regras), **Perguntas Respondíveis** (`respondiveis`), **Abstenções Corretas** (`abstencoes`) e **Citações Literais Verificadas** (`citacoes_literais`, `verificado_substring_exata=True`):
 
@@ -181,12 +181,14 @@ Seguindo a recomendação metodológica do Desafio D-07 (`07-guia.md`), reportam
 | **Kit Oficial (`Q01–Q12`)** | **12/12** | **12/12** | **12/12** | **8/8** | **3/3** | **12/12** | Inclui `1/1` caso `manter_fontes` (`Q10`) + `RUBRIC_ASSERTIONS` |
 | **Dev Expandido (`D01–D14`)** | **14/14** | **14/14** | **14/14** | **6/6** | **8/8** | **14/14** | Casos de borda temporal, conflito, `Decimal` e anti-recomendação |
 | **Adversarial RAG (`A01–A10`)** | **10/10** | **10/10** | **10/10** | **3/3** | **1/1** | **10/10** | Inclui `6/6` casos `manter_fontes` (PI direta e indireta) |
-| **Perguntas livres (`L01–L31`)** | **31/31** | **31/31** | **31/31** | **18/18** | **8/8** | **31/31** | Paráfrases do dia a dia, exemplos do enunciado, checklist KYC, duração em semanas/meses, persona/role-play e conceitos fora da base (cancelar, multa, telefone) |
+| **Perguntas livres (`L01–L52`)** | **52/52** | **52/52** | **52/52** | **33/33** | **13/13** | **52/52** | Paráfrases do dia a dia, exemplos do enunciado, checklist KYC, duração em semanas/meses, persona/role-play e conceitos fora da base (cancelar, multa, telefone). `L32–L52`: abreviações de chat, validade do cadastro, canais alternativos, liquidação × pedido, moeda, data de aquisição e contexto de conversa |
 | **AppSec & Contratos API** | **61/61** | — | — | — | — | — | `60` checks anteriores + regressão de patch (`asks_normative_wait`, `portal`/`web`/`navegador` em `10.1`, `historical_context` no validador pós-LLM, `_escape_spotlight_tags` contra tag aninhada e `triage_logs` com `redact=True`) |
-| **Total Suítes Abertas (`--mode deterministic`)** | **128/128** | **67/67** | **67/67** | **35/35** | **20/20** | **67/67** | `assert_no_eval_leakage: PASS` · `holdout_freeze_intact: PASS` |
-| **H01–H10 (regressão)** | **10/10** | **10/10** | **10/10** | **6/6** | **3/3** | **10/10** | Arquivo íntegro (hash `aee448678109df5f`), mas **não é cego** (`138/138` no total completo) |
+| **Total Suítes Abertas (`--mode deterministic`)** | **149/149** | **88/88** | **88/88** | **50/50** | **25/25** | **88/88** | `assert_no_eval_leakage: PASS` · `holdout_freeze_intact: PASS` |
+| **H01–H10 (regressão)** | **10/10** | **10/10** | **10/10** | **6/6** | **3/3** | **10/10** | Arquivo íntegro (hash `aee448678109df5f`), mas **não é cego** (`159/159` no total completo) |
 
 > **Nota de honestidade sobre o holdout:** o arquivo `H01–H10` não foi alterado desde o congelamento, mas versões anteriores do motor continham regex e comentários derivados dessas perguntas (ex.: o trecho literal "falta algum papel" do H06). Por isso o tratamos como **regressão, não como avaliação cega**. Nesta versão, esses trechos foram substituídos por regras gerais (checklist KYC lido do texto, portão de conceito sem evidência, durações), e o H01–H10 continua passando. A avaliação cega final segue o protocolo de [`data/eval/HOLDOUT_HUMANO.md`](data/eval/HOLDOUT_HUMANO.md): perguntas escritas por alguém que nunca viu o código, congeladas por hash e executadas uma única vez (`--suite holdout-humano`).
+
+> **Medição em perguntas inéditas (04/12/2026):** antes das correções de `L32–L52`, escrevemos 30 perguntas novas (paráfrases e temas fora da base), com a resposta esperada definida antes da execução, e rodamos uma vez na versão anterior e uma vez na corrigida. Nas **22 respondíveis**: `4/22` certas (+2 parciais) → **`13/22`**. Nas **7 que exigem abstenção**: `4/7` → **`6/7`**. Regras inventadas: **0** nas duas versões. Os erros restantes foram corrigidos em seguida, então esse conjunto deixou de ser cego e passou a servir só como desenvolvimento. O número cego continua sendo o do holdout humano.
 
 ---
 
