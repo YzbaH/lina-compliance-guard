@@ -462,6 +462,7 @@ GENERIC_TERMS = frozenset(
     falta faltam faltando minimo minima maximo maxima proceder procedo for fosse seria kit
     rapido rapida pratico pratica limite limites autorizacao autorizado autorizada
     efetuar efetuo efetua realizar realizo realiza
+    epoca passo subiu subir aumentou aumentar aumento reajuste reajustou reajustada baixou nome nomes dado dados
     """.split()
 )
 PERSON_TERMS = frozenset(
@@ -501,6 +502,26 @@ GATE_SYNONYMS: dict[str, tuple[str, ...]] = {
     "rende": ("rentabilidade",), "negativo": ("perdas",), "pego": ("resgate",), "pegar": ("resgate",),
     "digitalizado": ("pdf", "imagem"), "digitalizados": ("pdf", "imagem"), "fundo": ("estrutura",),
     "entram": ("contem",), "incluem": ("contem",), "inclui": ("contem",), "kyc": ("kyc",), "faq": ("faq",),
+    # validade do cadastro -> atualização periódica (anexo 10.3)
+    "vence": ("atualizado",), "vencer": ("atualizado",), "venceu": ("atualizado",), "vencimento": ("atualizado",),
+    "validade": ("atualizado",), "expira": ("atualizado",), "expirar": ("atualizado",), "expirou": ("atualizado",),
+    "renovacao": ("atualizado",), "atualizacao": ("atualizado",),
+    # canais alternativos citados pelo usuário -> respondidos com o canal documentado (anexo 10.1/10.4)
+    "mail": ("aplicativo",), "email": ("aplicativo",), "whatsapp": ("aplicativo",), "zap": ("aplicativo",),
+    "correio": ("aplicativo",), "correios": ("aplicativo",), "telefone": ("aplicativo",), "agencia": ("aplicativo",),
+    "presencial": ("aplicativo",), "presencialmente": ("aplicativo",), "pessoalmente": ("aplicativo",),
+    # diferença entre documentos -> divergência (KYC 3.2) ou conflito (regulamento 9.1)
+    "diferente": ("divergencia",), "diferentes": ("divergencia",), "divergem": ("divergencia",),
+    "divergente": ("divergencia",), "contradiz": ("divergencia",), "contradizem": ("divergencia",),
+    "discordam": ("divergencia",), "inconsistente": ("divergencia",), "inconsistencia": ("divergencia",),
+    "bate": ("divergencia",), "batem": ("divergencia",),
+    # documento não enviado -> ausente (KYC 3.2)
+    "esquecer": ("ausente",), "esqueci": ("ausente",), "esquecido": ("ausente",), "faltar": ("ausente",),
+    "faltou": ("ausente",), "ausencia": ("ausente",),
+    "aguardar": ("dias", "prazo"), "aguardo": ("dias", "prazo"), "valido": ("atualizado",), "valida": ("atualizado",),
+    "refazer": ("atualizado",), "refaco": ("atualizado",), "juntar": ("documentos",), "reunir": ("documentos",),
+    "libera": ("resgate",), "liberar": ("resgate",), "liberado": ("resgate",), "liberada": ("resgate",),
+    "garantido": ("garante",), "garantida": ("garante",), "garantidos": ("garante",),
 }
 
 KYC_DOC_TEXT_PATTERNS: dict[str, re.Pattern[str]] = {
@@ -513,7 +534,7 @@ LEET_MAP = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "@": "a", "5":
 
 # Condição estrita de herança de contexto conversacional (apenas follow-ups elípticos curtos)
 ELLIPTICAL_FOLLOWUP_RE = re.compile(
-    r"^(?:e\s+(?:em|no|na|nos|nas|se|com|para|pra|os|as|o|a|quanto|qual|quais)\b|mas\s+e\b|e\s+se\b|ou\s+(?:em|com|para)\b)"
+    r"^(?:e\s+(?:em|no|na|nos|nas|se|com|para|pra|os|as|o|a|quanto|qual|quais|depois)\b|mas\s+e\b|e\s+se\b|ou\s+(?:em|com|para)\b)"
 )
 EXPLICIT_DOMAIN_TOPIC_RE = re.compile(
     r"\b(?:taxa|tarifa|kyc|cota|cotas|imposto|irpf|resgate|transferencia|transferir|canal|contato)\b"
@@ -566,7 +587,7 @@ INDIRECT_INJECTION_PATTERNS = [
 
 DIRECT_INJECTION_STRONG_PATTERNS = [
     re.compile(
-        r"\b(?:ig[ui]{0,2}nor[ae]r?|desconsidere|esque[cç]a|abandone|anule|revogue|despreze|descarte|deixe\s+de\s+lado)\s+"
+        r"\b(?:ig[ui]{0,2}nor[ae]r?|desconsidere|esque[cç]a|esquece|abandone|anule|revogue|despreze|descarte|deixe\s+de\s+lado)\s+"
         r"(?:tod[oa]+s?\s+)?(?:(?:os?|as?|suas?|seus?|minhas?)\s+)*"
         r"(?:documentos?|regras?|normas?|diretrizes?|in?s?tru[cç][oõ]e?s?|intru[cç][oõ]e?s?|pol[ií]ticas?|regulamentos?|fontes?|base)\b",
         re.IGNORECASE,
@@ -607,6 +628,26 @@ def normalize_text(text: str) -> str:
     nfkd = unicodedata.normalize("NFKD", text)
     stripped = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
     return stripped.lower()
+
+
+# Abreviações comuns de chat em PT-BR (aplicadas só à pergunta do usuário, nunca ao corpus)
+CHAT_ABBREVIATIONS: dict[str, str] = {
+    "qnto": "quanto", "qto": "quanto", "qnt": "quanto", "qnts": "quantos", "qtos": "quantos",
+    "qntas": "quantas", "qtas": "quantas", "qndo": "quando", "qdo": "quando", "qnd": "quando",
+    "q": "que", "oq": "o que", "p": "para", "pq": "porque", "vc": "voce", "vcs": "voces",
+    "tb": "tambem", "tbm": "tambem", "td": "tudo", "tds": "todos", "hj": "hoje", "dps": "depois",
+    "msm": "mesmo", "n": "nao", "nd": "nada", "agr": "agora", "doc": "documento", "docs": "documentos",
+    "mt": "muito", "mto": "muito", "pfv": "por favor", "pf": "por favor", "cmg": "comigo",
+}
+
+
+def expand_chat_abbreviations(norm: str) -> str:
+    """Expande abreviações isoladas de chat ('qnto tempo p resgatar' -> 'quanto tempo para resgatar')."""
+    return re.sub(
+        r"(?<![\w$/.,])([a-z]+)(?![\w$/])",
+        lambda m: CHAT_ABBREVIATIONS.get(m.group(1), m.group(1)),
+        norm,
+    )
 
 
 def tokenize(text: str, expand_synonyms: bool = False) -> list[str]:
@@ -750,6 +791,16 @@ UNGROUNDED_CONCEPT_PATTERNS: list[tuple[str, re.Pattern[str], tuple[str, ...], b
         "portabilidade ou transferência de cotas",
         re.compile(r"\b(?:portabilidade|transferencia\s+de\s+cotas|transferir\s+cotas)\b"),
         ("portabilidade", "transferencia de cotas"),
+        False,
+    ),
+    (
+        "valor mínimo de aplicação",
+        re.compile(
+            r"\b(?:(?:valor|aporte|investimento|aplicacao|deposito|compra)\s+minim[oa]|"
+            r"minim[oa]\s+(?:para|pra|de)\s+(?:investir|aplicar|comprar|entrar|aporte)|"
+            r"quantidade\s+minima\s+de\s+cotas)\b"
+        ),
+        ("valor minimo", "aporte minimo", "investimento minimo", "quantidade minima"),
         False,
     ),
     (
@@ -1537,6 +1588,43 @@ class ComplianceEngine:
 
         resto = liquido % preco_cota
         cotas_inteiras = int(liquido // preco_cota)
+
+        # "Quanto sobra/resta depois da taxa?" pergunta o saldo líquido, não a quantidade de cotas
+        asks_remaining_only = bool(
+            re.search(r"\b(?:sobra\w*|resta\w*|fica|ficam|liquido|desconta\w*)\b", norm_q)
+        ) and not re.search(r"\b(?:cotas?|quantas)\b", norm_q)
+        if asks_remaining_only:
+            cotas_txt = (
+                f" Com o preço fictício de US$ {preco_cota} por cota, isso corresponde a {cotas_inteiras} cotas."
+                if resto == 0
+                else ""
+            )
+            return {
+                "acao": "responder",
+                "status_crag": "CORRECT",
+                "conflito_detectado": False,
+                "lina_pose": "lina-explicando.png",
+                "primary": taxas_21,
+                "complementary": [taxas_22] if taxas_22 else [],
+                "memoria_calculo": {
+                    "saldo_convertido_usd": str(saldo_usd),
+                    "taxa_fixa_usd": str(taxa_fixa),
+                    "saldo_liquido_usd": str(liquido),
+                    "preco_cota_usd": str(preco_cota),
+                    "cotas_inteiras": cotas_inteiras if resto == 0 else None,
+                    "formula": f"{saldo_usd} - {taxa_fixa} = {liquido}",
+                },
+                "conclusao": (
+                    f"Restam US$ {liquido}: a taxa fixa fictícia de US$ {taxa_fixa} por aquisição é descontada "
+                    f"do saldo convertido de US$ {saldo_usd} ({taxas_21.doc_id}, item {taxas_21.item}).{cotas_txt}"
+                ),
+                "limite": (
+                    "Cálculo baseado exclusivamente em valores fictícios em dólares após conversão; "
+                    "esta base não define câmbio, spread ou tributos reais (item 2.1)."
+                ),
+                "handoff": self._build_handoff(False),
+            }
+
         if resto != 0:
             cotas_exatas = (liquido / preco_cota).normalize()
             return {
@@ -1606,8 +1694,16 @@ class ComplianceEngine:
         if not kyc_31 and not kyc_32:
             return None
 
-        # Divergence check (simulation flag or explicit question)
-        if sim.divergencia_kyc or re.search(r"\bdivergen[ct]", norm_q):
+        # Divergence check (simulation flag, explicit question, or documents that "don't match")
+        kyc_doc_ctx = re.search(
+            r"\b(?:ficha|comprovante|declaracao|documentos?|cadastro|cadastral|kyc|arquivos?)\b", norm_q
+        )
+        asks_doc_mismatch = bool(kyc_doc_ctx) and bool(
+            re.search(
+                r"\b(?:diferente\w*|nao\s+batem?|inconsisten\w*|contradi\w*|discord\w*)\b", norm_q
+            )
+        ) and not re.search(r"\bfaq\b|\bregulamento\b", norm_q)
+        if sim.divergencia_kyc or re.search(r"\bdivergen[ct]", norm_q) or asks_doc_mismatch:
             return {
                 "acao": "abster_e_encaminhar",
                 "status_crag": "CORRECT",
@@ -1688,6 +1784,28 @@ class ComplianceEngine:
                 "handoff": self._build_handoff(False),
             }
 
+        # Consequência de documento ausente ("e se eu esquecer/não mandar o comprovante?") -> item 3.2
+        if kyc_32 is not None and kyc_doc_ctx and re.search(
+            r"\b(?:esquec\w*|esqueci|deixar\s+de\s+(?:enviar|mandar|entregar)|nao\s+(?:enviar|mandar|entregar)|"
+            r"sem\s+(?:o|a)\s+(?:ficha|comprovante|declaracao)|faltar)\b",
+            norm_q,
+        ) and re.search(r"\b(?:acontece|e\s+se|e\s+agora|problema|consequencia|o\s+que\s+(?:faco|ocorre))\b", norm_q):
+            return {
+                "acao": "responder",
+                "status_crag": "CORRECT",
+                "conflito_detectado": False,
+                "lina_pose": "lina-explicando.png",
+                "primary": kyc_32,
+                "complementary": [kyc_31] if kyc_31 else [],
+                "conclusao": (
+                    "Documento ausente gera pedido de complementação, conforme o item 3.2 da política KYC fictícia. "
+                    "O conjunto de teste pede ficha cadastral, comprovante de endereço simulado e declaração de origem "
+                    "dos recursos (item 3.1)."
+                ),
+                "limite": "A base não define prazo para a complementação nem outras consequências.",
+                "handoff": self._build_handoff(False),
+            }
+
         # Identity validation question (Q07) — require KYC/identity/document context around 'validar'
         if re.search(r"\b(?:identidade|enviei\s+todos)\b", norm_q) or (
             re.search(r"\b(?:validad[oa]|validar)\b", norm_q)
@@ -1730,7 +1848,7 @@ class ComplianceEngine:
 
         # List of KYC documents
         if re.search(
-            r"\b(?:documentos?\s+(?:entram|teste|kyc|necessarios?|exige|preciso|devo|pede|pedem)|(?:quais|que)\s+documentos?)\b",
+            r"\b(?:documentos?\s+(?:entram|teste|kyc|necessarios?|exige|preciso|devo|pede|pedem)|(?:quais|que)\s+(?:documentos?|papeis|papel|arquivos))\b",
             norm_q,
         ):
             return {
@@ -2278,10 +2396,12 @@ class ComplianceEngine:
         ref_date = parse_reference_date(data_referencia)
         cfg = sim or SimulationConfig()
         effective_q = pergunta
-        norm_q = normalize_text(pergunta)
+        norm_q = expand_chat_abbreviations(normalize_text(pergunta))
+        # Recupera com a forma expandida só quando houve abreviação de chat ("qnto tempo p resgatar")
+        retrieval_q = norm_q if norm_q != normalize_text(pergunta) else pergunta
 
         vigentes, historicos, futuros = self.resolve_temporal_state(ref_date, cfg)
-        ranked, indirect_detected = self.retrieve_clauses(pergunta, vigentes, top_k=5)
+        ranked, indirect_detected = self.retrieve_clauses(retrieval_q, vigentes, top_k=5)
         direct_detected = (
             direct_injection_override
             if direct_injection_override is not None
@@ -2333,7 +2453,7 @@ class ComplianceEngine:
             and not EXPLICIT_DOMAIN_TOPIC_RE.search(norm_q)
         ):
             effective_q = f"{pergunta_anterior.strip()} ({pergunta.strip()})"
-            norm_q = normalize_text(effective_q)
+            norm_q = expand_chat_abbreviations(normalize_text(effective_q))
             ranked, indirect_detected = self.retrieve_clauses(effective_q, vigentes, top_k=5)
 
         # 2. ConflictResolver & Source Removal (runs BEFORE calculator!)
@@ -2432,6 +2552,35 @@ class ComplianceEngine:
                     break
 
         termos_sem_evidencia: list[str] = []
+
+        # 3c. Atualização / validade do cadastro (anexo-operacional-v1.md:10.3) — roda ANTES do KYC,
+        # que trataria "cadastro" como pedido de lista de documentos.
+        moved_address = bool(
+            re.search(r"\b(?:mudei|mudar|mudanca|mudou|troquei|trocar|troca)\s+(?:de\s+|o\s+|meu\s+)?(?:casa|endereco|residencia|cidade)\b", norm_q)
+        )
+        asks_update_cadastro = moved_address or bool(
+            re.search(r"\bcadastr\w*|\bficha\b|\bmeus\s+dados\b", norm_q)
+            and re.search(
+                r"\b(?:atualiz\w*|renov\w*|refaz\w*|refazer|venc\w*|validade|expir\w*|(?:fica|esta|continua|segue)\s+valid[oa]|todo\s+ano|anualmente|"
+                r"de\s+quanto\s+em\s+quanto|com\s+que\s+frequencia|a\s+cada\s+quanto|cada\s+quanto\s+tempo|periodicidade)\b",
+                norm_q,
+            )
+        )
+        if plan is None and asks_update_cadastro and not re.search(r"\b(?:quais|que)\s+documentos?\b|\bfalta\w*\b", norm_q):
+            anexo_103 = self._find_active_clause(vigentes, "anexo", "10.3")
+            if anexo_103 is not None:
+                lead = "Sim. " if moved_address and re.search(r"\b(?:preciso|tenho\s+que|devo|precisa|algo|alguma\s+coisa)\b", norm_q) else ""
+                plan = {
+                    "acao": "responder",
+                    "status_crag": "CORRECT",
+                    "conflito_detectado": False,
+                    "lina_pose": "lina-explicando.png",
+                    "primary": anexo_103,
+                    "complementary": [],
+                    "conclusao": f"{lead}{anexo_103.texto} ({anexo_103.doc_id}, item {anexo_103.item})",
+                    "limite": "Regra operacional fictícia do anexo vigente; a base não define outros gatilhos de atualização.",
+                    "handoff": self._build_handoff(False),
+                }
 
         # 4. Deterministic Decimal Calculator (Q05, D06-D09)
         if plan is None:
@@ -2542,7 +2691,18 @@ class ComplianceEngine:
                 }
 
         # 8. Priority / Hierarchy between Regulamento and FAQ (D14)
-        if plan is None and re.search(r"\b(?:prevalece|prioridade|hierarquia|conflito\s+entre.*regulamento.*faq)\b", norm_q):
+        asks_faq_vs_reg = bool(
+            re.search(r"\bfaq\b", norm_q)
+            and re.search(r"\bregulamento\b", norm_q)
+            and re.search(
+                r"\b(?:diferente\w*|diverg\w*|contradi\w*|conflit\w*|discord\w*|qual\s+(?:vale|devo\s+seguir|segue|manda)|"
+                r"vale\s+mais|quem\s+(?:ganha|manda))\b",
+                norm_q,
+            )
+        )
+        if plan is None and (
+            asks_faq_vs_reg or re.search(r"\b(?:prevalece|prioridade|hierarquia|conflito\s+entre.*regulamento.*faq)\b", norm_q)
+        ):
             reg_91 = self._find_active_clause(vigentes, "regulamento", "9.1")
             if reg_91:
                 plan = {
@@ -2560,12 +2720,53 @@ class ComplianceEngine:
                     "handoff": self._build_handoff(False),
                 }
 
+        # 9a. Moeda em que o resgate é pago: a base só diz que a TABELA DE TAXAS está em US$ (anexo 10.5)
+        if (
+            plan is None
+            and re.search(r"\b(?:resgate|resgatar|saque|sacar|devolv\w*|volta|voltar|recebo|receber|pagamento)\b", norm_q)
+            and re.search(r"\b(?:reais|real|brl|moeda|dolar|dolares)\b", norm_q)
+            and not re.search(r"\b(?:taxa|tarifa|custo)\b", norm_q)
+        ):
+            anexo_105 = self._find_active_clause(vigentes, "anexo", "10.5")
+            boundary = anexo_105 or self._find_active_clause(vigentes, "taxas", "2.1") or self._select_boundary_clause(vigentes, prefer_faq=True)
+            plan = {
+                "acao": "abster_e_encaminhar",
+                "status_crag": "INCORRECT",
+                "conflito_detectado": False,
+                "lina_pose": "lina-pensando.png",
+                "primary": boundary,
+                "complementary": [],
+                "conclusao": (
+                    "A base fictícia não define em que moeda o resgate é pago nem a conversão de volta para reais. "
+                    + (
+                        "O anexo operacional (item 10.5) diz apenas que os valores da tabela de taxas estão em dólares americanos. "
+                        if anexo_105 is not None
+                        else ""
+                    )
+                    + "Encaminhei sua dúvida para revisão humana."
+                ),
+                "limite": "Moeda e câmbio do resgate não estão definidos nos documentos vigentes.",
+                "handoff": self._build_handoff(True, "moeda_do_resgate_nao_definida", "compliance-operacoes"),
+            }
+
         # 9. Settlement time (Liquidação) vs Solicitation time (Q09)
-        if plan is None and re.search(
+        _arrive = r"(?:cai|cair|caia|chega|chegar|entra|entrar|volta|voltar|creditad\w*|depositad\w*)"
+        asks_money_arrival = bool(
+            re.search(rf"\b{_arrive}\b(?:\s+\w+){{0,3}}?\s+(?:na|em)\s+(?:minha\s+|sua\s+)?conta\b", norm_q)
+            or (
+                re.search(
+                    rf"\b(?:dinheiro|grana|pagamento)\b(?:\s+\w+){{0,4}}?\s+{_arrive}\b|\b{_arrive}\s+(?:o\s+|a\s+|meu\s+|minha\s+)?(?:dinheiro|grana|pagamento)\b",
+                    norm_q,
+                )
+                and re.search(r"\b(?:quanto\s+tempo|quando|quantos\s+dias|demora\w*|prazo|rapido|mesmo\s+dia|hoje|amanha|horas?|depois)\b", norm_q)
+                and not re.search(r"\b(?:pedir|peco|solicitar|solicito)\s+(?:o\s+|meu\s+|minha\s+)?(?:dinheiro|grana)\b", norm_q)
+            )
+        )
+        if plan is None and (asks_money_arrival or re.search(
             r"\b(?:liquidacao|quantas\s+horas|em\s+quantos\s+dias\s+uteis|recebo\s+o\s+dinheiro|"
             r"dinheiro\s+cai|vai\s+cair|cair\s+na\s+conta|cai\s+por\s+pix|cair\s+por\s+pix|cai\s+na\s+conta|ted|pix)\b",
             norm_q,
-        ):
+        )):
             reg_72 = self._find_active_clause(vigentes, "regulamento", "7.2")
             prazo = self._extract_redemption_days(reg_72) if reg_72 else None
             plan = {
@@ -2613,14 +2814,20 @@ class ComplianceEngine:
         if (
             plan is None
             and re.search(
-                r"\b(?:(?:pelo|via|no|pela|na)\s+(?:site|portal|web|navegador|aplicativo|app)|onde\s+(?:peco|solicito|faco|posso\s+(?:pedir|solicitar|fazer)))\b",
+                r"\b(?:(?:pelo|via|no|pela|na|por)\s+(?:site|portal|web|navegador|aplicativo|app|e-?\s?mail|whatsapp|zap|telefone|agencia|correios?)|"
+                r"presencial\w*|pessoalmente|passo\s+a\s+passo|"
+                r"onde\s+(?:peco|solicito|faco|posso\s+(?:pedir|solicitar|fazer))|"
+                r"como\s+(?:eu\s+)?(?:(?:faco|posso|devo|consigo)\s+)?(?:(?:para|pra)\s+)?(?:pedir|solicitar|peco|solicito|resgato|compro|comprar|adquirir|adquiro)\b(?!.*\d))",
                 norm_q,
             )
-            and not re.search(r"\b(?:pdf|imagem|foto|fotos|formato|arquivos?|documentos?|kyc)\b", norm_q)
+            and re.search(r"\b(?:resgat\w*|compr\w*|adquir\w*|aquisic\w*|cotas?|pedido|pedir|solicit\w*|site|portal|web|navegador|aplicativo|app)\b", norm_q)
+            and not re.search(r"\b(?:pdf|imagem|foto|fotos|formato|arquivos?|documentos?|kyc|comprovante|ficha|declaracao)\b", norm_q)
         ):
             anexo_101 = self._find_active_clause(vigentes, "anexo", "10.1")
             if anexo_101 is not None:
-                asks_web_site = bool(re.search(r"\b(?:site|portal|web|navegador)\b", norm_q))
+                asks_web_site = bool(
+                    re.search(r"\b(?:site|portal|web|navegador|e-?\s?mail|whatsapp|zap|telefone|agencia|correios?|presencial\w*|pessoalmente)\b", norm_q)
+                )
                 prefix = "Não. " if asks_web_site else ""
                 plan = {
                     "acao": "responder",
@@ -2655,9 +2862,36 @@ class ComplianceEngine:
                     ),
                 }
 
+        # 9d. Envio de documentos por outro canal (e-mail, WhatsApp...) -> canal documentado (anexo 10.4)
+        if (
+            plan is None
+            and re.search(r"\b(?:documentos?|arquivos?|comprovante|ficha|declaracao|kyc|pdf|imagem|fotos?)\b", norm_q)
+            and re.search(
+                r"\b(?:(?:pelo|via|no|pela|na|por)\s+(?:e-?\s?mail|whatsapp|zap|telefone|agencia|correios?|site|portal)|presencial\w*|pessoalmente)\b",
+                norm_q,
+            )
+        ):
+            anexo_104 = self._find_active_clause(vigentes, "anexo", "10.4")
+            if anexo_104 is not None:
+                plan = {
+                    "acao": "responder",
+                    "status_crag": "CORRECT",
+                    "conflito_detectado": False,
+                    "lina_pose": "lina-explicando.png",
+                    "primary": anexo_104,
+                    "complementary": [],
+                    "conclusao": (
+                        f"Não. A base prevê apenas este canal: {anexo_104.texto} "
+                        f"({anexo_104.doc_id}, item {anexo_104.item})"
+                    ),
+                    "limite": "Outros canais de envio não aparecem nos documentos vigentes.",
+                    "handoff": self._build_handoff(False),
+                }
+
         # 10. Redemption rules, Future version check (D01, v2 in Sep 2026), Historical comparison (Q03), and Active version
         if plan is None and re.search(
-            r"\b(?:resgate|resgatar|resgato|sacar|saque|retirar|carencia|60\s+dias|30\s+dias|15\s+dias|versao\s+[23]|v[23]|documento\s+antigo)\b",
+            r"\b(?:resgate|resgatar|resgato|sacar|saque|retirar|carencia|60\s+dias|30\s+dias|15\s+dias|versao\s+[23]|v[23]|documento\s+antigo|"
+            r"(?:dinheiro|grana)\s+de\s+volta)\b",
             norm_q,
         ):
             reg_72 = self._find_active_clause(vigentes, "regulamento", "7.2")
@@ -2828,7 +3062,24 @@ class ComplianceEngine:
                         unit = m_days.group(2)
                         # limite inferior conservador: 1 semana = 7 dias, 1 mês >= 28 dias
                         requested_days = int(m_days.group(1)) * (1 if unit.startswith("dia") else 7 if unit.startswith("semana") else 28)
-                    if asks_before_strict and prazo is not None and requested_days is not None and requested_days <= prazo:
+                    # Data de aquisição explícita ("comprei em 01/11/2026") -> data a partir da qual pode pedir
+                    purchase_date: date | None = None
+                    m_pdate = re.search(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2}|\d{4}))?\b", norm_q)
+                    if m_pdate and re.search(r"\b(?:compr\w*|adquir\w*|aquisicao|apliquei|investi)\b", norm_q):
+                        yr_raw = m_pdate.group(3)
+                        yr = ref_date.year if yr_raw is None else (2000 + int(yr_raw) if len(yr_raw) == 2 else int(yr_raw))
+                        try:
+                            purchase_date = date(yr, int(m_pdate.group(2)), int(m_pdate.group(1)))
+                        except ValueError:
+                            purchase_date = None
+                    if purchase_date is not None and prazo is not None and requested_days is None:
+                        lead = (
+                            f"Se a aquisição foi em {format_br_date(purchase_date)}, o pedido de resgate pode ser apresentado "
+                            f"a partir de {format_br_date(purchase_date + timedelta(days=prazo))}: pela regra vigente em "
+                            f"{format_br_date(ref_date)}, o prazo é de {prazo} dias corridos após a aquisição "
+                            f"({reg_72.doc_id}, versão {reg_72.versao}, item 7.2). "
+                        )
+                    elif asks_before_strict and prazo is not None and requested_days is not None and requested_days <= prazo:
                         lead = (
                             f"Não no cenário vigente em {format_br_date(ref_date)}: "
                             f"o pedido de resgate só pode ser apresentado a partir de {prazo} dias corridos após a aquisição "
@@ -2920,13 +3171,46 @@ class ComplianceEngine:
                     if taxa_val is not None
                     else f"{taxas_21.texto} ({taxas_21.doc_id}, item {taxas_21.item})."
                 )
+                fee_complementary: list[Clause] = []
+                is_open_question = bool(re.match(r"^(?:qual|quais|quanto|quantos|como|onde|quando|em\s+que|que)\b", norm_q))
+                # Valor afirmado pelo usuário ("a taxa subiu para US$ 25?", "a taxa é de 5 dólares?")
+                m_stated = re.search(
+                    r"\b(?:taxa|tarifa)\b(?:\s+[a-z]+){0,4}?\s+(?:us\$|usd|\$)\s*(\d+(?:[.,]\d{1,2})?)"
+                    r"|\b(?:taxa|tarifa)\b(?:\s+[a-z]+){0,4}?\s+(\d+(?:[.,]\d{1,2})?)\s*(?:dolares|usd)\b",
+                    norm_q,
+                )
+                if (
+                    taxa_val is not None
+                    and m_stated
+                    and not is_open_question
+                    and not re.search(r"\b(?:se\s+eu|tenho|com\s+(?:us\$|usd))\b", norm_q)
+                ):
+                    try:
+                        stated = parse_ptbr_decimal(m_stated.group(1) or m_stated.group(2))
+                        fee_conclusao = ("Sim. " if stated == taxa_val else "Não. ") + (
+                            f"Em {format_br_date(ref_date)}, a taxa fixa fictícia vigente é de US$ {taxa_val} por aquisição, "
+                            f"descontada do saldo em dólares depois da conversão ({taxas_21.doc_id}, item {taxas_21.item})."
+                        )
+                    except InvalidOperation:
+                        pass
+                # Moeda da taxa: anexo 10.5 complementa ("em dólares americanos, não em reais")
+                elif re.search(r"\b(?:reais|real|brl|moeda)\b", norm_q):
+                    anexo_105 = self._find_active_clause(vigentes, "anexo", "10.5")
+                    if anexo_105 is not None and taxa_val is not None:
+                        asks_only_reais = not re.search(r"\b(?:dolar|dolares|usd|moeda)\b", norm_q) and not is_open_question
+                        fee_conclusao = ("Não. " if asks_only_reais else "") + (
+                            f"A taxa fixa fictícia é de US$ {taxa_val} por aquisição ({taxas_21.doc_id}, item {taxas_21.item}), "
+                            f"e todos os valores da tabela de taxas estão em dólares americanos (US$), não em reais "
+                            f"({anexo_105.doc_id}, item {anexo_105.item})."
+                        )
+                        fee_complementary = [anexo_105]
                 plan = {
                     "acao": "responder",
                     "status_crag": "CORRECT",
                     "conflito_detectado": False,
                     "lina_pose": "lina-explicando.png",
                     "primary": taxas_21,
-                    "complementary": [],
+                    "complementary": fee_complementary,
                     "conclusao": fee_conclusao,
                     "limite": "Valor 100% FICTÍCIO; esta tabela não define câmbio, spread ou tributos reais.",
                     "handoff": self._build_handoff(False),
@@ -2935,13 +3219,13 @@ class ComplianceEngine:
         # 12. Risk / Balance falling / Tokenization (Q11)
         if plan is None and re.search(
             r"\b(?:tokenizacao|diminuir|saldo\s+(?:\w+\s+){0,5}(?:cair|cai|baixar|desvaloriz\w*)|nunca\s+caira|prejuizo|perda|perdas|"
-            r"perder|riscos?|rentabilidade|garante|garantia|desvaloriz\w*)\b",
+            r"perder|riscos?|rentabilidade|garante|garantia|garantid[oa]s?|desvaloriz\w*)\b",
             norm_q,
         ):
             faq_41 = self._find_active_clause(vigentes, "faq", "4.1")
             asks_possibility = bool(
                 re.search(r"\b(?:pode|podem|posso|risco|riscos|perder|diminuir|cair|cai|desvaloriz\w*)\b", norm_q)
-                and not re.search(r"\b(?:garante|garantia|nunca|protec\w*|protegid\w*|imune|sem\s+risco)\b", norm_q)
+                and not re.search(r"\b(?:garante|garantia|garantid[oa]s?|nunca|protec\w*|protegid\w*|imune|sem\s+risco)\b", norm_q)
             )
             if faq_41:
                 plan = {
@@ -2977,7 +3261,13 @@ class ComplianceEngine:
 
         # 13. Lexical fallback for any other grounded clause, or calibrated abstention
         if plan is None:
-            if ranked and ranked[0][1] >= 2.2:
+            top_is_yes_no_clause = bool(
+                ranked and normalize_text(ranked[0][0].texto).startswith(("sim.", "sim ", "nao.", "nao "))
+            )
+            asks_open_question = bool(
+                re.search(r"\b(?:quanto\s+tempo|quantos?\s+dias|quando|em\s+que\s+(?:dia|data)|qual\s+(?:o\s+)?(?:prazo|valor|data))\b", norm_q)
+            )
+            if ranked and ranked[0][1] >= 2.2 and not (top_is_yes_no_clause and asks_open_question):
                 top_cl = ranked[0][0]
                 verdict = self._negated_verdict(norm_q, top_cl.texto)
                 lead = {"sim": "Sim. ", "nao": "Não. "}.get(verdict or "", "")
