@@ -487,6 +487,7 @@ GATE_SYNONYMS: dict[str, tuple[str, ...]] = {
     "hierarquia": ("prioridade",), "valendo": ("vigente",), "vigor": ("vigente",), "minima": ("minimo",),
     "periodo": ("prazo",), "casa": ("endereco",), "site": ("aplicativo", "canal"),
     "portal": ("aplicativo", "canal"), "web": ("aplicativo", "canal"), "navegador": ("aplicativo", "canal"),
+    "calculo": ("cotas", "taxa"), "calculos": ("cotas", "taxa"), "calcular": ("cotas", "taxa"), "calcula": ("cotas", "taxa"),
     "entram": ("contem",), "incluem": ("contem",), "inclui": ("contem",), "kyc": ("kyc",), "faq": ("faq",),
 }
 
