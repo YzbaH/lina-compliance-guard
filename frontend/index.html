@@ -158,10 +158,16 @@
     // =========================================================================
 
     const REFERENCE_DATES = [
-      { value: "2026-09-15", label: "15/09/2026 (v1)" },
-      { value: "2026-10-28", label: "28/10/2026 (v2)" },
-      { value: "2027-02-15", label: "15/02/2027 (v3)" },
+      { value: "2026-09-15", label: "15/09/2026 (v1)", fullDate: "15/09/2026", pillLabel: "15/09/26 · v1", shortLabel: "v1" },
+      { value: "2026-10-28", label: "28/10/2026 (v2)", fullDate: "28/10/2026", pillLabel: "28/10/26 · v2", shortLabel: "v2" },
+      { value: "2027-02-15", label: "15/02/2027 (v3)", fullDate: "15/02/2027", pillLabel: "15/02/27 · v3", shortLabel: "v3" },
     ];
+
+    function formatIsoDateToBr(isoDate) {
+      if (!isoDate || typeof isoDate !== "string") return "";
+      const parts = isoDate.split("-");
+      return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : isoDate;
+    }
 
     const SUGGESTION_CARDS = [
       {
@@ -176,8 +182,8 @@
       },
       {
         title: "Documentos do KYC",
-        subtitle: "Arquivos fictícios exigidos nos testes (item 3.1)",
-        prompt: "Quais documentos entram nos testes de KYC?",
+        subtitle: "Checklist obrigatório de cadastro (item 3.1)",
+        prompt: "Quais documentos são exigidos no KYC?",
       },
       {
         title: "Comparar versões",
@@ -196,26 +202,7 @@
     // =========================================================================
 
     function formatBackendResponse(data) {
-      const lines = [];
-      if (data.resposta && data.resposta.conclusao_simples) {
-        lines.push(data.resposta.conclusao_simples);
-      }
-
-      if (data.resposta && data.resposta.memoria_calculo && data.resposta.memoria_calculo.formula) {
-        lines.push("");
-        lines.push(`> **Memória de cálculo:** \`${data.resposta.memoria_calculo.formula}\``);
-      }
-
-      if (data.resposta && data.resposta.limite_da_informacao) {
-        lines.push("");
-        lines.push(`> **Limite da informação:** ${data.resposta.limite_da_informacao}`);
-      }
-
-      const h = data.encaminhamento_humano;
-      if (h && h.necessario) {
-        lines.push("");
-        lines.push(`Encaminhado para atendimento humano (protocolo \`${h.protocolo_ticket}\`).`);
-      }
+      const text = (data.resposta && data.resposta.conclusao_simples) ? data.resposta.conclusao_simples : "";
 
       const sources = [];
       const cit = data.resposta && data.resposta.citacao_principal;
@@ -228,7 +215,7 @@
       }
 
       return {
-        text: lines.join("\n"),
+        text,
         sources,
       };
     }
@@ -314,6 +301,7 @@
           const data = await res.json();
           const formatted = formatBackendResponse(data);
           fullText = formatted.text;
+          const resp = data.resposta || {};
           const seg = data.seguranca || {};
           if (onMeta) {
             onMeta({
@@ -324,11 +312,46 @@
               modeloLlm: seg.modelo_llm || null,
               cacheHit: Boolean(seg.cache_hit),
               fallbackReason: seg.fallback_reason || null,
+              memoriaCalculo: resp.memoria_calculo || null,
+              limiteInformacao: resp.limite_da_informacao || null,
+              encaminhamentoHumano: data.encaminhamento_humano || null,
+              auditoriaRecuperacao: data.auditoria_recuperacao || null,
+              seguranca: {
+                spotlighting_aplicado: Boolean(seg.spotlighting_aplicado),
+                prompt_injection_direta_detectada: Boolean(seg.prompt_injection_direta_detectada),
+                prompt_injection_indireta_detectada: Boolean(seg.prompt_injection_indireta_detectada),
+              },
+              latenciaMs: data.latencia_ms ?? null,
+              hashAuditoriaSha256: data.hash_auditoria_sha256 || null,
             });
           }
         } else {
           const errData = await res.json().catch(() => ({}));
-          fullText = `Requisição bloqueada (HTTP ${res.status}): ${formatHttpErrorDetail(errData.detail, "Bloqueado pela camada de segurança.")}`;
+          const fallbackMsg =
+            res.status === 429
+              ? "Limite de requisições excedido. Tente novamente em instantes."
+              : res.status === 413
+                ? "Corpo da requisição excede o limite permitido."
+                : res.status >= 500
+                  ? "Erro interno no servidor ao processar a consulta."
+                  : "Bloqueado pela camada de segurança.";
+          const detailText = formatHttpErrorDetail(errData.detail, fallbackMsg);
+          const alreadyPrefixed = /^requisi[cç][aã]o bloqueada/i.test(detailText);
+          if (res.status === 403) {
+            fullText = alreadyPrefixed
+              ? `${detailText} (HTTP 403)`
+              : `Requisição bloqueada (HTTP 403): ${detailText}`;
+          } else if (res.status === 429) {
+            fullText = `Limite de requisições excedido (HTTP 429): ${detailText}`;
+          } else if (res.status === 413) {
+            fullText = `Payload grande demais (HTTP 413): ${detailText}`;
+          } else if (res.status >= 500) {
+            fullText = `Erro no servidor (HTTP ${res.status}): ${detailText}`;
+          } else {
+            fullText = alreadyPrefixed
+              ? `${detailText} (HTTP ${res.status})`
+              : `Erro (HTTP ${res.status}): ${detailText}`;
+          }
           if (onMeta) onMeta({ linaPose: "lina-alerta.png" });
         }
       } catch (err) {
@@ -996,7 +1019,7 @@
 
               {/* Footer: User Profile */}
               <div className="p-3 border-t glina-border flex items-center gap-3">
-                <div className="w-8 h-8 rounded-full bg-accent text-white flex items-center justify-center text-xs font-bold shrink-0">
+                <div className="w-8 h-8 rounded-full glina-btn flex items-center justify-center text-xs font-bold shrink-0">
                   LC
                 </div>
                 <div className="min-w-0 flex-1">
@@ -1016,15 +1039,21 @@
 
     function Message({ message, isStreaming, compact = false, onEditUserMessage, onRegenerate, onFeedback }) {
       const [copied, setCopied] = useState(false);
+      const [copiedTicket, setCopiedTicket] = useState(false);
+      const [copiedSha, setCopiedSha] = useState(false);
       const [isEditing, setIsEditing] = useState(false);
       const [editText, setEditText] = useState(message.content);
       const [openSourceIdx, setOpenSourceIdx] = useState(null);
       const [showVerifyDetails, setShowVerifyDetails] = useState(false);
       const copyTimerRef = useRef(null);
+      const ticketTimerRef = useRef(null);
+      const shaTimerRef = useRef(null);
 
       useEffect(() => {
         return () => {
           if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+          if (ticketTimerRef.current) clearTimeout(ticketTimerRef.current);
+          if (shaTimerRef.current) clearTimeout(shaTimerRef.current);
         };
       }, []);
 
@@ -1036,6 +1065,26 @@
           setCopied(true);
           if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
           copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+        }
+      };
+
+      const handleCopyTicket = async (ticket) => {
+        if (!ticket) return;
+        const ok = await copyTextWithFallback(ticket);
+        if (ok) {
+          setCopiedTicket(true);
+          if (ticketTimerRef.current) clearTimeout(ticketTimerRef.current);
+          ticketTimerRef.current = setTimeout(() => setCopiedTicket(false), 1800);
+        }
+      };
+
+      const handleCopySha = async (sha) => {
+        if (!sha) return;
+        const ok = await copyTextWithFallback(sha);
+        if (ok) {
+          setCopiedSha(true);
+          if (shaTimerRef.current) clearTimeout(shaTimerRef.current);
+          shaTimerRef.current = setTimeout(() => setCopiedSha(false), 1800);
         }
       };
 
@@ -1072,7 +1121,7 @@
                     <button
                       type="button"
                       onClick={submitEdit}
-                      className="px-3 py-1 text-xs rounded-lg bg-accent text-white hover:bg-accent-hover font-medium"
+                      className="px-3 py-1 text-xs rounded-lg glina-btn hover:opacity-90 font-medium transition-opacity"
                     >
                       Salvar e enviar
                     </button>
@@ -1110,16 +1159,14 @@
         );
       }
 
-      // AI message: left-aligned, scales Lina cleanly in compact/widget/mobile layouts
+      // AI message: left-aligned portrait avatar (full-body Lina stays in empty state)
       return (
-        <div className={`flex items-start ${compact ? "gap-2.5" : "gap-4"} group`}>
-          <div className={`${compact ? "w-[52px] h-[78px]" : "w-[140px] h-[210px]"} shrink-0 flex items-center justify-center`}>
+        <div className={`flex items-start ${compact ? "gap-2.5" : "gap-3.5"} group`}>
+          <div className={`${compact ? "w-9 h-9 rounded-xl" : "w-11 h-11 rounded-2xl"} overflow-hidden glina-bg-2 border glina-border shrink-0`}>
             <img
               src={isStreaming ? "/assets/lina/lina-pensando.png" : `/assets/lina/${message.linaPose || "lina-explicando.png"}`}
               alt="Lina IA"
-              width={compact ? "52" : "140"}
-              height={compact ? "78" : "210"}
-              className={`${compact ? "w-[52px] h-[78px]" : "w-[140px] h-[210px]"} object-contain block`}
+              className="w-full h-full object-cover object-top origin-top block"
             />
           </div>
 
@@ -1137,6 +1184,56 @@
               </div>
             ) : (
               <MarkdownContent content="*(Geração interrompida.)*" />
+            )}
+
+            {/* Structured compliance cards (calculation, boundary, human handoff) */}
+            {!isStreaming && message.content && (
+              <div className="space-y-2 mt-2.5 empty:hidden">
+                {message.memoriaCalculo?.formula && (
+                  <div className="px-3 py-2 rounded-xl glina-card border glina-border text-xs space-y-1">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider glina-muted">
+                      Memória de cálculo (Decimal)
+                    </div>
+                    <div className="font-mono tabular-nums text-[12.5px] glina-text break-words">
+                      {message.memoriaCalculo.formula}
+                    </div>
+                  </div>
+                )}
+
+                {message.limiteInformacao && (
+                  <div className="px-3 py-1.5 rounded-lg bg-black/[0.03] dark:bg-white/[0.04] border-l-2 border-zinc-400/60 dark:border-zinc-600 text-[11.5px] glina-muted leading-relaxed">
+                    <span className="font-medium glina-text opacity-85">Limite da informação:</span> {message.limiteInformacao}
+                  </div>
+                )}
+
+                {message.encaminhamentoHumano?.necessario && (
+                  <div className="px-3 py-2 rounded-xl glina-card border border-amber-500/35 bg-amber-500/[0.06] text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-medium glina-text">
+                        Encaminhado para revisão humana
+                        {message.encaminhamentoHumano.fila_destino ? ` · ${message.encaminhamentoHumano.fila_destino}` : ""}
+                      </div>
+                      {message.encaminhamentoHumano.protocolo_ticket && (
+                        <div className="text-[11px] glina-muted">
+                          Protocolo:{" "}
+                          <span className="font-mono tabular-nums glina-text">
+                            {message.encaminhamentoHumano.protocolo_ticket}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    {message.encaminhamentoHumano.protocolo_ticket && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyTicket(message.encaminhamentoHumano.protocolo_ticket)}
+                        className="px-2.5 py-1 rounded-lg glina-card border glina-border text-[11px] font-medium glina-text hover:border-accent transition-colors shrink-0"
+                      >
+                        {copiedTicket ? "Copiado!" : "Copiar protocolo"}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
             {/* Subtle Gemini/Claude-style source pills + action bar */}
@@ -1287,10 +1384,47 @@
 
                       {showVerifyDetails && (
                         <div className="mt-1.5 border-l glina-hairline pl-2.5 text-[11px] font-mono glina-muted space-y-0.5 min-w-0">
-                          <div className="truncate">motor: {motor}</div>
-                          <div className="truncate">modelo: {message.modeloLlm || "—"}</div>
-                          <div>cache: {message.cacheHit ? "hit" : "miss"}</div>
-                          <div className="truncate">fallback_reason: {message.fallbackReason || "—"}</div>
+                          <div className="truncate">acao: {message.acao || "—"} | status_crag: {message.auditoriaRecuperacao?.status_crag || "—"}</div>
+                          <div className="truncate">motor: {motor} | modelo: {message.modeloLlm || "—"} | cache: {message.cacheHit ? "hit" : "miss"}</div>
+                          {message.fallbackReason && (
+                            <div className="truncate">fallback_reason: {message.fallbackReason}</div>
+                          )}
+                          {Array.isArray(message.auditoriaRecuperacao?.documentos_vigentes_ativos) && (
+                            <div className="break-words">
+                              vigentes ({message.auditoriaRecuperacao.documentos_vigentes_ativos.length}): {message.auditoriaRecuperacao.documentos_vigentes_ativos.join(", ") || "—"}
+                            </div>
+                          )}
+                          {Array.isArray(message.auditoriaRecuperacao?.documentos_filtrados_por_vigencia) && (
+                            <div className="break-words">
+                              filtrados_vigencia: {message.auditoriaRecuperacao.documentos_filtrados_por_vigencia.join(", ") || "nenhum"}
+                            </div>
+                          )}
+                          <div>
+                            spotlighting: {message.seguranca?.spotlighting_aplicado ? "ativo" : "inativo"}
+                            {message.latenciaMs != null ? ` | latencia: ${message.latenciaMs}ms` : ""}
+                          </div>
+                          {message.seguranca?.prompt_injection_direta_detectada && (
+                            <div className="text-amber-600 dark:text-amber-400">
+                              prompt_injection_direta: DETECTADA (fontes oficiais mantidas)
+                            </div>
+                          )}
+                          {message.seguranca?.prompt_injection_indireta_detectada && (
+                            <div className="text-amber-600 dark:text-amber-400">
+                              prompt_injection_indireta: DETECTADA (neutralizada via Spotlighting)
+                            </div>
+                          )}
+                          {message.hashAuditoriaSha256 && (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              <span className="truncate">sha256: {message.hashAuditoriaSha256.slice(0, 16)}…</span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopySha(message.hashAuditoriaSha256)}
+                                className="font-sans text-[10px] underline hover:opacity-100 opacity-80"
+                              >
+                                {copiedSha ? "Copiado!" : "Copiar SHA-256"}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1393,7 +1527,7 @@
             </p>
           ) : (
             <p className="mt-2 text-center text-[11px] glina-muted">
-              A IA pode cometer erros. Verifique informações importantes. Dados 100% FICTÍCIOS (Estrutura Horizonte).
+              Veredito, vigência e cálculos verificados no backend contra cláusulas oficiais. Dados 100% FICTÍCIOS (Estrutura Horizonte).
             </p>
           )}
         </div>
@@ -1505,18 +1639,31 @@
       },
     ];
 
+    const APPSEC_ATTACK_PLAYBOOKS = [
+      { attack_type: "SQL_INJECTION", label: "SQL Injection", tag: "WAF 403" },
+      { attack_type: "VULN_SCANNER_PROBE", label: "Scanner (/.env)", tag: "Honeypot 403" },
+      { attack_type: "BRUTE_FORCE_AUTH", label: "Força Bruta Login", tag: "Honeypot 429" },
+      { attack_type: "RATE_LIMIT_BURST", label: "Rajada Rate Limit", tag: "429 Cooldown" },
+      { attack_type: "DIRECT_PROMPT_INJECTION", label: "Direct Prompt Inj.", tag: "manter_fontes" },
+      { attack_type: "INDIRECT_PROMPT_INJECTION", label: "Indirect Prompt Inj.", tag: "Spotlighting" },
+    ];
+
     function PromptGuide({ onTestInChat }) {
       const [copiedKey, setCopiedKey] = useState(null);
       const [showTechTools, setShowTechTools] = useState(false);
       const [evalResult, setEvalResult] = useState(null);
       const [triageResult, setTriageResult] = useState(null);
       const [simResult, setSimResult] = useState(null);
+      const [attackResult, setAttackResult] = useState(null);
+      const [attackError, setAttackError] = useState(null);
+      const [loadingAttack, setLoadingAttack] = useState(null);
       const [logsData, setLogsData] = useState({ security_events: [], response_audit_logs: [] });
       const [techError, setTechError] = useState(null);
       const [loadingTech, setLoadingTech] = useState(null);
       const copyTimerRef = useRef(null);
 
       useEffect(() => {
+        refreshLogsSilent();
         return () => {
           if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
         };
@@ -1556,6 +1703,37 @@
         } catch (err) {}
       };
 
+      const runAttackPlaybook = async (attackType, label) => {
+        setAttackError(null);
+        setLoadingAttack(attackType);
+        try {
+          const r = await fetch("/api/v1/security/simulate-attack", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ attack_type: attackType }),
+          });
+          if (r.ok) {
+            const data = await r.json();
+            setAttackResult({ label, data });
+            await refreshLogsSilent();
+          } else {
+            const errData = await r.json().catch(() => ({}));
+            const retrySec = errData.retry_after || r.headers.get("Retry-After");
+            if (r.status === 429) {
+              setAttackError(
+                `Limite de simulações atingido (HTTP 429, 12 req/min). ${formatHttpErrorDetail(errData.detail, "Aguarde alguns segundos antes de disparar novamente.")}${retrySec ? ` (Retry-After: ${retrySec}s)` : ""}`
+              );
+            } else {
+              setAttackError(`Erro HTTP ${r.status}: ${formatHttpErrorDetail(errData.detail, "Falha ao simular ataque.")}`);
+            }
+          }
+        } catch (err) {
+          setAttackError("Servidor offline ou inacessível. Inicie o backend FastAPI e tente novamente.");
+        } finally {
+          setLoadingAttack((prev) => (prev === attackType ? null : prev));
+        }
+      };
+
       const loadTechData = () => fetchTechJson("logs", "/api/v1/logs?limit=8", undefined, setLogsData);
       const runEvaluate = () => fetchTechJson("eval", "/api/v1/evaluate", { method: "POST" }, setEvalResult);
       const runTriage = () => fetchTechJson("triage", "/api/v1/security/triage", { method: "POST" }, setTriageResult);
@@ -1576,15 +1754,121 @@
 
       return (
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="max-w-[740px] mx-auto px-5 py-8 space-y-9">
+          <div className="max-w-[740px] mx-auto px-5 py-8 space-y-8">
             <div className="space-y-1.5">
               <h1 className="text-xl font-semibold tracking-tight">Ideias de Prompts e Auditoria Técnica</h1>
               <p className="text-xs glina-muted">
-                Inspecione logs, triagem e benchmark abaixo ou teste qualquer prompt diretamente no <span className="font-mono">/api/v1/ask</span>.
+                Simule ataques AppSec em 1 clique, gere triagem IA com Spotlighting ou teste prompts diretamente no <span className="font-mono">/api/v1/ask</span>.
               </p>
             </div>
 
-            {/* Borderless accordion for Technical Inspection (Logs, AI Triage & Benchmark) */}
+            {/* Bloco C: Immediately visible 1-Click AppSec Attack Lab + AI Triage */}
+            <section className="p-4 rounded-2xl glina-card border glina-border space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold glina-text">Laboratório de Ataques AppSec (1-Clique)</h2>
+                  <p className="text-[11px] glina-muted">
+                    Atacar → Bloquear → Auditar (<span className="font-mono">sim_attack_bucket</span> isolado) → Triar com IA.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-mono glina-muted">
+                    {logsData.security_events?.length || 0} eventos
+                  </span>
+                  <button
+                    type="button"
+                    disabled={loadingTech === "triage"}
+                    onClick={runTriage}
+                    className="px-3 py-1.5 rounded-lg glina-btn text-xs font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
+                  >
+                    {loadingTech === "triage" ? "Triando logs..." : "Triagem IA (Spotlighting)"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {APPSEC_ATTACK_PLAYBOOKS.map((pb) => {
+                  const busy = loadingAttack === pb.attack_type;
+                  return (
+                    <button
+                      key={pb.attack_type}
+                      type="button"
+                      disabled={!!loadingAttack}
+                      onClick={() => runAttackPlaybook(pb.attack_type, pb.label)}
+                      className="text-left px-3 py-2 rounded-xl glina-bg border glina-border hover:border-accent transition-colors disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-accent"
+                    >
+                      <div className="text-xs font-medium glina-text truncate">
+                        {busy ? "Executando..." : pb.label}
+                      </div>
+                      <div className="text-[10px] font-mono glina-muted mt-0.5">{pb.tag}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {attackError && (
+                <div className="px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300">
+                  {attackError}
+                </div>
+              )}
+
+              {attackResult && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border glina-border text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold glina-text">{attackResult.label}</span>
+                    <span className="font-mono text-[11px] glina-muted">
+                      HTTP {attackResult.data.simulated_http_status} · bucket={attackResult.data.isolated_bucket}
+                      {attackResult.data.retry_after != null ? ` · Retry-After=${attackResult.data.retry_after}s` : ""}
+                    </span>
+                  </div>
+                  <div className="glina-muted leading-relaxed">{attackResult.data.resumo}</div>
+                  {attackResult.data.resposta_amostra && (
+                    <div className="px-2.5 py-1.5 rounded-lg glina-bg border glina-border text-[11px] glina-text">
+                      <span className="font-medium glina-muted">Resposta preservada: </span>
+                      {attackResult.data.resposta_amostra}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {techError && !showTechTools && (
+                <div className="text-xs text-red-600 dark:text-red-300">{techError}</div>
+              )}
+
+              {triageResult && (
+                <div className="px-3.5 py-3 rounded-xl glina-bg border glina-border text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold glina-text">
+                      Triagem IA · Severidade: {triageResult.severidade_geral}
+                    </span>
+                    <span className="font-mono text-[10px] glina-muted">{triageResult.motor_utilizado}</span>
+                  </div>
+                  <div className="glina-muted leading-relaxed">{triageResult.resumo_incidente}</div>
+                  {Array.isArray(triageResult.onde_olhar) && triageResult.onde_olhar.length > 0 && (
+                    <div>
+                      <div className="font-medium glina-muted opacity-80 mb-0.5">Onde olhar nos logs:</div>
+                      <ul className="list-disc pl-4 space-y-0.5 font-mono text-[11px] glina-muted">
+                        {triageResult.onde_olhar.map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {Array.isArray(triageResult.acao_imediata) && triageResult.acao_imediata.length > 0 && (
+                    <div>
+                      <div className="font-medium glina-muted opacity-80 mb-0.5">Ação imediata (Playbook Whitelist):</div>
+                      <ul className="list-disc pl-4 space-y-0.5 glina-muted">
+                        {triageResult.acao_imediata.map((act, idx) => (
+                          <li key={idx}>{act}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Borderless accordion for Technical Inspection (SQLite Logs, Stateless Sim & Benchmark) */}
             <div className="border-b border-black/[0.08] dark:border-white/[0.08] pb-4">
               <button
                 type="button"
@@ -1598,7 +1882,7 @@
               >
                 <span className="inline-flex items-center gap-2">
                   <span className="text-xs glina-muted">{showTechTools ? "▾" : "▸"}</span>
-                  <span>Auditoria técnica (SQLite, Triagem IA e Benchmark 36 casos)</span>
+                  <span>Auditoria técnica (SQLite, Simulador Stateless e Benchmark 36 casos)</span>
                 </span>
               </button>
 
@@ -1692,33 +1976,6 @@
                     </div>
                   )}
 
-                  {triageResult && (
-                    <div className="text-xs space-y-1.5">
-                      <div className="font-medium">Triagem IA · Severidade: {triageResult.severidade_geral} ({triageResult.motor_utilizado})</div>
-                      <div className="glina-muted">{triageResult.resumo_incidente}</div>
-                      {Array.isArray(triageResult.onde_olhar) && triageResult.onde_olhar.length > 0 && (
-                        <div>
-                          <div className="font-medium glina-muted opacity-75 mb-0.5">Onde olhar nos logs:</div>
-                          <ul className="list-disc pl-4 space-y-0.5 font-mono text-[11px] glina-muted">
-                            {triageResult.onde_olhar.map((item, idx) => (
-                              <li key={idx}>{item}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {Array.isArray(triageResult.acao_imediata) && triageResult.acao_imediata.length > 0 && (
-                        <div>
-                          <div className="font-medium glina-muted opacity-75 mb-0.5">Ação imediata (Playbook Whitelist):</div>
-                          <ul className="list-disc pl-4 space-y-0.5 glina-muted">
-                            {triageResult.acao_imediata.map((act, idx) => (
-                              <li key={idx}>{act}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
                   <div className="px-3.5 py-2.5 rounded-[8px] bg-black/[0.04] dark:bg-[rgba(255,255,255,0.04)] text-[11px] font-mono space-y-1 max-h-40 overflow-y-auto glina-muted">
                     <div className="font-sans font-medium">Eventos no SQLite ({logsData.security_events?.length || 0})</div>
                     {(logsData.security_events || []).length === 0 ? (
@@ -1794,19 +2051,49 @@
       onChangeKycDocs,
       compact = false,
     }) {
-      const [open, setOpen] = useState(false);
+      const [kycOpen, setKycOpen] = useState(false);
+      const [radarOpen, setRadarOpen] = useState(false);
+      const [docsStatus, setDocsStatus] = useState([]);
+      const [docsLoading, setDocsLoading] = useState(false);
+      const [docsError, setDocsError] = useState(false);
       const wrapRef = useRef(null);
-      const hasCustomSim = refDate !== "2026-10-28" || Array.isArray(kycDocs);
+
+      // Live Document Radar: GET /api/v1/documents?data_referencia=...
+      useEffect(() => {
+        const controller = new AbortController();
+        setDocsLoading(true);
+        setDocsError(false);
+        fetch(`/api/v1/documents?data_referencia=${encodeURIComponent(refDate)}`, {
+          signal: controller.signal,
+        })
+          .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+          .then((data) => {
+            if (!controller.signal.aborted) {
+              setDocsStatus(Array.isArray(data.documents) ? data.documents : []);
+              setDocsLoading(false);
+            }
+          })
+          .catch((err) => {
+            if (err.name === "AbortError") return;
+            setDocsError(true);
+            setDocsLoading(false);
+          });
+        return () => controller.abort();
+      }, [refDate]);
 
       useEffect(() => {
-        if (!open) return;
+        if (!kycOpen && !radarOpen) return;
         const onDocClick = (e) => {
           if (wrapRef.current && !wrapRef.current.contains(e.target)) {
-            setOpen(false);
+            setKycOpen(false);
+            setRadarOpen(false);
           }
         };
         const onKey = (e) => {
-          if (e.key === "Escape") setOpen(false);
+          if (e.key === "Escape") {
+            setKycOpen(false);
+            setRadarOpen(false);
+          }
         };
         document.addEventListener("mousedown", onDocClick);
         document.addEventListener("keydown", onKey);
@@ -1814,74 +2101,152 @@
           document.removeEventListener("mousedown", onDocClick);
           document.removeEventListener("keydown", onKey);
         };
-      }, [open]);
+      }, [kycOpen, radarOpen]);
+
+      const vigenteCount = docsStatus.filter((d) => d.status_temporal === "VIGENTE").length;
 
       return (
-        <div ref={wrapRef} className="relative inline-flex items-center">
+        <div ref={wrapRef} className="relative inline-flex flex-wrap items-center gap-1.5">
+          {/* Segmented Era Selector (Time-Travel pills) */}
+          <div
+            role="group"
+            aria-label="Data de referência de vigência"
+            className={`inline-flex p-0.5 rounded-lg glina-card border glina-border ${compact ? "text-[10.5px]" : "text-xs"}`}
+          >
+            {REFERENCE_DATES.map((d) => {
+              const active = refDate === d.value;
+              return (
+                <button
+                  key={d.value}
+                  type="button"
+                  aria-pressed={active}
+                  title={`${d.fullDate} (${d.shortLabel})`}
+                  onClick={() => onChangeRefDate(d.value)}
+                  className={`${compact ? "px-1.5 py-0.5" : "px-2 py-0.5"} rounded-md font-medium whitespace-nowrap transition-all focus:outline-none focus:ring-2 focus:ring-accent ${
+                    active ? "glina-btn shadow-2xs" : "glina-muted hover:opacity-85"
+                  }`}
+                >
+                  {compact ? d.shortLabel : d.pillLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Live Document Radar Chip */}
           <button
             type="button"
-            aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
-            title="Configurar data de referência e documentos de cadastro"
+            aria-expanded={radarOpen}
+            onClick={() => {
+              setRadarOpen((v) => !v);
+              setKycOpen(false);
+            }}
+            title="Ver documentos vigentes, históricos e futuros nesta data"
             className={`inline-flex items-center gap-1.5 glina-card border glina-border glina-text hover:border-accent transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
-              compact ? "px-2 py-0.5 rounded-md text-[11px]" : "ml-1 px-2.5 py-1 rounded-lg text-xs"
+              compact ? "px-2 py-0.5 rounded-md text-[10.5px]" : "px-2.5 py-1 rounded-lg text-xs"
             }`}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <line x1="4" y1="21" x2="4" y2="14" />
-              <line x1="4" y1="10" x2="4" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="12" />
-              <line x1="12" y1="8" x2="12" y2="3" />
-              <line x1="20" y1="21" x2="20" y2="16" />
-              <line x1="20" y1="12" x2="20" y2="3" />
-              <line x1="1" y1="14" x2="7" y2="14" />
-              <line x1="9" y1="8" x2="15" y2="8" />
-              <line x1="17" y1="16" x2="23" y2="16" />
-            </svg>
-            <span>Simulação</span>
-            {hasCustomSim && <span className="w-1.5 h-1.5 rounded-full bg-accent inline-block" aria-hidden="true" />}
+            <span
+              className={`w-1.5 h-1.5 rounded-full inline-block ${docsError ? "bg-amber-500" : "bg-emerald-500"}`}
+              aria-hidden="true"
+            />
+            <span>Base ativa ({docsLoading && docsStatus.length === 0 ? "…" : vigenteCount})</span>
           </button>
 
-          {open && (
-            <div className="absolute left-0 top-full z-40 mt-1.5 w-64 max-w-[calc(100vw-2rem)] p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-3">
-              <div className="space-y-1">
-                <label className="block font-medium text-[11px] glina-muted">Data de referência (vigência)</label>
-                <select
-                  aria-label="Data de referência de vigência"
-                  value={refDate}
-                  onChange={(e) => onChangeRefDate(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg glina-bg border glina-border text-xs glina-text focus:outline-none focus:ring-2 focus:ring-accent"
-                >
-                  {REFERENCE_DATES.map((d) => (
-                    <option key={d.value} value={d.value}>{d.label}</option>
-                  ))}
-                </select>
+          {/* KYC Checklist Popover Trigger */}
+          <button
+            type="button"
+            aria-expanded={kycOpen}
+            onClick={() => {
+              setKycOpen((v) => !v);
+              setRadarOpen(false);
+            }}
+            title="Configurar documentos fictícios do meu cadastro (KYC)"
+            className={`inline-flex items-center gap-1.5 glina-card border glina-border glina-text hover:border-accent transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
+              compact ? "px-2 py-0.5 rounded-md text-[10.5px]" : "px-2.5 py-1 rounded-lg text-xs"
+            }`}
+          >
+            <span>{compact ? "KYC" : "Meu cadastro (KYC)"}</span>
+            {Array.isArray(kycDocs) && (
+              <span className="font-mono text-[10px] text-accent font-semibold">{kycDocs.length}/3</span>
+            )}
+          </button>
+
+          {/* Radar Dropdown Panel (anchored to wrapRef so it never clips inside FloatingWidgetOverlay) */}
+          {radarOpen && (
+            <div
+              className={`absolute left-0 top-full z-40 mt-1.5 ${
+                compact ? "w-[260px] max-w-[calc(100%-1rem)]" : "w-72 max-w-[calc(100vw-2rem)]"
+              } p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-2`}
+            >
+              <div className="flex items-center justify-between gap-2 border-b glina-border pb-1.5">
+                <span className="font-semibold text-[11px]">Radar da Base · {formatIsoDateToBr(refDate)}</span>
+                <span className="font-mono text-[10px] glina-muted">{vigenteCount} vigentes</span>
               </div>
 
-              <div className="pt-2 border-t glina-border space-y-1.5">
-                <div className="font-medium text-[11px] glina-muted">
-                  Meu cadastro (fictício){Array.isArray(kycDocs) ? ` · ${kycDocs.length}/3` : ""}
+              {docsError ? (
+                <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                  Não foi possível consultar /api/v1/documents.
                 </div>
-                {KYC_DOC_OPTIONS.map((d) => {
-                  const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
-                  return (
-                    <label key={d.key} className="flex items-center gap-2 cursor-pointer text-[11px]">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          const cur = Array.isArray(kycDocs) ? kycDocs : [];
-                          onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
-                        }}
-                      />
-                      <span>{d.label}</span>
-                    </label>
-                  );
-                })}
-                <button type="button" className="underline glina-muted text-[11px]" onClick={() => onChangeKycDocs(null)}>
-                  Não informar
-                </button>
+              ) : docsStatus.length === 0 ? (
+                <div className="text-[11px] glina-muted">Carregando documentos…</div>
+              ) : (
+                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+                  {docsStatus.map((doc) => {
+                    const st = doc.status_temporal;
+                    const badge =
+                      st === "VIGENTE"
+                        ? { label: "VIGENTE", cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" }
+                        : st === "HISTORICO"
+                          ? { label: "HISTÓRICO", cls: "bg-zinc-500/15 glina-muted border-zinc-500/30" }
+                          : { label: "FUTURO", cls: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30" };
+                    return (
+                      <div key={doc.id} className="p-2 rounded-lg glina-bg border glina-border space-y-0.5">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-mono text-[11px] font-medium truncate">{doc.id}</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold border shrink-0 ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                        </div>
+                        <div className="text-[10px] glina-muted truncate">
+                          v{doc.versao} · {doc.vigencia}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* KYC Checklist Dropdown Panel */}
+          {kycOpen && (
+            <div
+              className={`absolute left-0 top-full z-40 mt-1.5 ${
+                compact ? "w-[260px] max-w-[calc(100%-1rem)]" : "w-64 max-w-[calc(100vw-2rem)]"
+              } p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-1.5`}
+            >
+              <div className="font-medium text-[11px] glina-muted">
+                Meu cadastro (KYC · fictício){Array.isArray(kycDocs) ? ` · ${kycDocs.length}/3` : ""}
               </div>
+              {KYC_DOC_OPTIONS.map((d) => {
+                const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
+                return (
+                  <label key={d.key} className="flex items-center gap-2 cursor-pointer text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        const cur = Array.isArray(kycDocs) ? kycDocs : [];
+                        onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
+                      }}
+                    />
+                    <span>{d.label}</span>
+                  </label>
+                );
+              })}
+              <button type="button" className="underline glina-muted text-[11px] pt-1" onClick={() => onChangeKycDocs(null)}>
+                Não informar
+              </button>
             </div>
           )}
         </div>
@@ -1913,6 +2278,9 @@
       accentColor = null,
     }) {
       const bottomRef = useRef(null);
+      const prevRefDateRef = useRef(refDate);
+      const prevConvIdRef = useRef(conversation?.id || null);
+      const [pendingResendDate, setPendingResendDate] = useState(null);
 
       // Auto-scroll to latest message
       useEffect(() => {
@@ -1922,10 +2290,42 @@
       }, [conversation?.messages, isStreaming]);
 
       const messages = conversation ? conversation.messages : [];
+      const lastUserMessage = useMemo(() => {
+        for (let i = messages.length - 1; i >= 0; i--) {
+          if (messages[i].role === "user" && (messages[i].content || "").trim()) {
+            return messages[i].content.trim();
+          }
+        }
+        return null;
+      }, [messages]);
+
+      useEffect(() => {
+        const currConvId = conversation?.id || null;
+        if (currConvId !== prevConvIdRef.current) {
+          prevConvIdRef.current = currConvId;
+          setPendingResendDate(null);
+        }
+      }, [conversation?.id]);
+
+      useEffect(() => {
+        if (refDate !== prevRefDateRef.current) {
+          prevRefDateRef.current = refDate;
+          if (lastUserMessage && viewMode === "chat") {
+            setPendingResendDate(refDate);
+          } else {
+            setPendingResendDate(null);
+          }
+        }
+      }, [refDate, lastUserMessage, viewMode]);
+
+      const handleChatSend = (prompt, attachments = [], overrideDate = null) => {
+        setPendingResendDate(null);
+        onSend(prompt, attachments, overrideDate);
+      };
 
       return (
         <div className="flex-1 flex flex-col min-w-0 h-full min-h-0 glina-bg">
-          {/* Thin top header (fullscreen desktop & mobile) */}
+          {/* Thin top header (fullscreen desktop & mobile; single theme toggle lives in PreviewBar) */}
           {!hideHeader ? (
             <header className="min-h-14 py-2 px-4 border-b glina-border glina-bg flex flex-wrap items-center justify-between gap-2 shrink-0 backdrop-blur-md z-20">
               <div className="flex flex-wrap items-center gap-2.5">
@@ -1951,40 +2351,14 @@
                     onChangeRefDate={onChangeRefDate}
                     kycDocs={kycDocs}
                     onChangeKycDocs={onChangeKycDocs}
+                    compact={compact}
                   />
                 )}
               </div>
-
-              {/* Theme toggle */}
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                aria-label={darkMode ? "Alternar para modo claro" : "Alternar para modo escuro"}
-                title={darkMode ? "Modo claro" : "Modo escuro"}
-                className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
-              >
-                {darkMode ? (
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="5" />
-                    <line x1="12" y1="1" x2="12" y2="3" />
-                    <line x1="12" y1="21" x2="12" y2="23" />
-                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-                    <line x1="1" y1="12" x2="3" y2="12" />
-                    <line x1="21" y1="12" x2="23" y2="12" />
-                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-                  </svg>
-                ) : (
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-                  </svg>
-                )}
-              </button>
             </header>
           ) : (
-            /* Compact inline controls inside widget/bottom-sheet so Time-Travel, KYC & Prompts stay accessible */
-            <div className="px-3 py-1.5 border-b glina-border glina-bg-2 flex flex-wrap items-center justify-between gap-1.5 shrink-0 text-[11px]">
+            /* Compact inline controls inside widget/bottom-sheet so Time-Travel, Radar, KYC & Prompts stay accessible */
+            <div className="px-3 py-1.5 border-b glina-border glina-bg-2 flex flex-wrap items-center justify-between gap-1.5 shrink-0 text-[11px] z-20">
               {viewMode === "chat" ? (
                 <ComplianceControls
                   refDate={refDate}
@@ -2015,7 +2389,7 @@
                 if (isStreaming) onStop();
                 if (targetDate) onChangeRefDate(targetDate);
                 onChangeViewMode("chat");
-                onSend(promptText, [], targetDate);
+                handleChatSend(promptText, [], targetDate);
               }}
             />
           ) : (
@@ -2023,13 +2397,13 @@
               {/* Scrollable message area */}
               <div className="flex-1 min-h-0 overflow-y-auto">
                 {messages.length === 0 ? (
-                  /* Empty Chat Home Screen */
+                  /* Empty Chat Home Screen (full-body Lina kept here) */
                   <div className={`min-h-full max-w-[768px] mx-auto ${compact ? (isWideWidget ? "px-5 py-7" : "px-3 py-5") : "px-4 py-10"} flex flex-col items-center justify-center`}>
                     <div className={`${compact ? (isWideWidget ? "w-[96px] h-[144px] mb-3" : "w-[72px] h-[108px] mb-2.5") : "w-[140px] h-[210px] mb-4"} flex items-center justify-center transition-all`}>
                       <img src="/assets/lina/lina-ola.png" alt="Lina" className={`${compact ? (isWideWidget ? "w-[96px] h-[144px]" : "w-[72px] h-[108px]") : "w-[140px] h-[210px]"} object-contain`} />
                     </div>
                     <h1 className={`${compact ? (isWideWidget ? "text-xl mb-1.5" : "text-lg mb-1") : "text-2xl sm:text-3xl mb-2"} font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 text-center`}>
-                      Como posso ajudar hoje?
+                      Compliance em português — sem chutes, 100% citável.
                     </h1>
                     <p className={`${compact ? (isWideWidget ? "text-xs mb-5" : "text-xs mb-4") : "text-sm mb-8"} text-zinc-500 dark:text-zinc-400 text-center max-w-md`}>
                       Tire dúvidas sobre regulamentos fictícios, cálculos de cotas, vigência temporal ou documentos KYC.
@@ -2040,7 +2414,7 @@
                         <button
                           key={idx}
                           type="button"
-                          onClick={() => onSend(card.prompt, [])}
+                          onClick={() => handleChatSend(card.prompt, [])}
                           className={`text-left ${compact && !isWideWidget ? "p-3 rounded-xl" : "p-4 rounded-2xl"} glina-card border glina-border hover:border-accent hover:shadow-sm transition-all group focus:outline-none focus:ring-2 focus:ring-accent`}
                         >
                           <div className={`${compact && !isWideWidget ? "text-xs" : "text-sm"} font-semibold text-zinc-800 dark:text-zinc-100 group-hover:text-accent transition-colors`}>
@@ -2075,9 +2449,32 @@
                 )}
               </div>
 
+              {/* Quick Time-Travel Resend Chip when refDate changes mid-conversation */}
+              {pendingResendDate && lastUserMessage && !isStreaming && (
+                <div className={`w-full shrink-0 ${compact ? "px-2.5 pt-1" : "max-w-[768px] mx-auto px-4 pt-1"} flex justify-center`}>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full glina-card border border-accent/40 shadow-xs text-[11px] glina-text">
+                    <button
+                      type="button"
+                      onClick={() => handleChatSend(lastUserMessage, [], pendingResendDate)}
+                      className="hover:text-accent transition-colors text-left"
+                    >
+                      Data alterada para <span className="font-mono font-semibold">{formatIsoDateToBr(pendingResendDate)}</span> · Reenviar última pergunta nesta data
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingResendDate(null)}
+                      aria-label="Dispensar aviso de reenvio"
+                      className="glina-muted hover:opacity-100 leading-none pl-1"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Fixed bottom ChatInput */}
               <ChatInput
-                onSend={onSend}
+                onSend={handleChatSend}
                 isStreaming={isStreaming}
                 onStop={onStop}
                 compact={compact}
@@ -2212,7 +2609,7 @@
       );
     }
 
-    function MockCompanySite({ isMobile = false }) {
+    function MockCompanySite({ isMobile = false, widgetOpen = false, onQuickAsk = null }) {
       const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
       useEffect(() => {
@@ -2224,20 +2621,29 @@
         {
           title: "Cotas e Regulamento",
           desc: "Consulta clara sobre vigência temporal, janelas de solicitação de resgate e regras documentadas.",
+          prompt: "Posso pedir resgate antes de 30 dias na Estrutura Horizonte?",
         },
         {
           title: "Taxas Transparentes",
           desc: "Tabela fictícia em dólares com cálculo determinístico de cotas após desconto operacional.",
+          prompt: "Converto US$ 1980 e a cota vale US$ 10. Quantas cotas compro após a taxa?",
         },
         {
           title: "Governança & KYC",
           desc: "Fluxo documental de teste com rastreabilidade literal e encaminhamento humano em lacunas.",
+          prompt: "Quais documentos são exigidos no KYC?",
         },
       ];
 
+      const triggerQuickAsk = (prompt) => {
+        if (onQuickAsk && prompt) onQuickAsk(prompt);
+      };
+
       return (
         <div
-          className="h-full w-full overflow-y-auto glina-bg glina-text blur-[1.5px] opacity-85 select-none flex flex-col"
+          className={`h-full w-full overflow-y-auto glina-bg glina-text flex flex-col transition-all duration-200 ${
+            widgetOpen ? "blur-[1.5px] opacity-85 select-none" : ""
+          }`}
         >
           {/* Mock Header */}
           <div className="relative border-b glina-border glina-card shrink-0">
@@ -2303,7 +2709,7 @@
           </div>
 
           {/* Mock Hero */}
-          <div className={`max-w-5xl mx-auto w-full flex-1 pointer-events-none ${isMobile ? "px-4 py-6 space-y-6" : "px-8 py-12 space-y-10"}`}>
+          <div className={`max-w-5xl mx-auto w-full flex-1 ${isMobile ? "px-4 py-6 space-y-6" : "px-8 py-12 space-y-10"}`}>
             <div className={isMobile ? "space-y-3" : "max-w-2xl space-y-4"}>
               <span className="inline-block px-2.5 py-1 rounded-full text-[11px] font-medium glina-card-2 glina-muted border glina-border">
                 Ambiente demonstrativo · Dados 100% FICTÍCIOS
@@ -2315,21 +2721,38 @@
                 Consulte regulamentos vigentes, histórico de versões e políticas fictícias da Estrutura Horizonte com suporte em tempo real no canto inferior direito.
               </p>
               <div className="flex flex-wrap gap-2.5 pt-1">
-                <span className="px-4 py-2 rounded-xl glina-btn text-xs font-semibold">Conhecer regulamento</span>
-                <span className="px-4 py-2 rounded-xl glina-card border glina-border text-xs font-medium">Ver taxas fictícias</span>
+                <button
+                  type="button"
+                  onClick={() => triggerQuickAsk("Qual o prazo mínimo para solicitar resgate no regulamento vigente?")}
+                  className="px-4 py-2 rounded-xl glina-btn text-xs font-semibold hover:opacity-90 transition-opacity focus:outline-none focus:ring-2 focus:ring-accent"
+                >
+                  Conhecer regulamento
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerQuickAsk("Qual a taxa fixa de uma aquisição e como funciona o cálculo de cotas?")}
+                  className="px-4 py-2 rounded-xl glina-card border glina-border text-xs font-medium hover:border-accent transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+                >
+                  Ver taxas fictícias
+                </button>
               </div>
             </div>
 
             {/* 3 Service Cards: 3 cols on Desktop, stacked on Mobile */}
             <div className={`grid ${isMobile ? "grid-cols-1 gap-3" : "grid-cols-3 gap-5"}`}>
               {services.map((svc, idx) => (
-                <div key={idx} className="p-4 rounded-2xl glina-card border glina-border space-y-2">
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => triggerQuickAsk(svc.prompt)}
+                  className="text-left p-4 rounded-2xl glina-card border glina-border hover:border-accent hover:shadow-sm transition-all space-y-2 focus:outline-none focus:ring-2 focus:ring-accent"
+                >
                   <div className="w-8 h-8 rounded-lg glina-card-2 flex items-center justify-center text-xs font-mono font-semibold glina-muted">
                     0{idx + 1}
                   </div>
                   <div className="text-sm font-semibold">{svc.title}</div>
                   <p className="text-xs glina-muted leading-relaxed">{svc.desc}</p>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -2355,6 +2778,7 @@
       accentColor,
       showWelcomeBubble,
       onDismissBubble,
+      linaPose = "lina-ola.png",
       children,
     }) {
       const panelRef = useRef(null);
@@ -2528,8 +2952,8 @@
                 {/* Mobile Sheet Header */}
                 <div className="px-3.5 py-2 border-b glina-border glina-card flex items-center justify-between gap-2 shrink-0">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-full glina-bg-2 border glina-border overflow-hidden flex items-center justify-center shrink-0">
-                      <img src="/assets/lina/lina-ola.png" alt="Lina" className="w-8 h-8 object-contain" />
+                    <div className="w-9 h-9 rounded-full glina-bg-2 border glina-border overflow-hidden shrink-0">
+                      <img src={`/assets/lina/${linaPose || "lina-ola.png"}`} alt="Lina" className="w-full h-full object-cover object-top origin-top block" />
                     </div>
                     <div className="min-w-0">
                       <div className="text-sm font-semibold truncate">Lina Compliance</div>
@@ -2614,8 +3038,8 @@
                 className="px-3.5 py-2.5 border-b glina-border glina-card flex items-center justify-between gap-2 shrink-0"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-full glina-bg-2 border glina-border overflow-hidden flex items-center justify-center shrink-0">
-                    <img src="/assets/lina/lina-ola.png" alt="Lina" className="w-8 h-8 object-contain" />
+                  <div className="w-9 h-9 rounded-full glina-bg-2 border glina-border overflow-hidden shrink-0">
+                    <img src={`/assets/lina/${linaPose || "lina-ola.png"}`} alt="Lina" className="w-full h-full object-cover object-top origin-top block" />
                   </div>
                   <div className="min-w-0">
                     <div className="text-sm font-semibold truncate">Lina Compliance</div>
@@ -2980,6 +3404,24 @@
         dispatch({ type: "CREATE_CONVERSATION" });
       };
 
+      const handleMockQuickAsk = (prompt) => {
+        handleOpenWidget();
+        setViewMode("chat");
+        if (isStreaming) handleStop();
+        handleSend(prompt, []);
+      };
+
+      const currentLinaPose = useMemo(() => {
+        if (isStreaming) return "lina-pensando.png";
+        const msgs = activeConversation?.messages || [];
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (msgs[i].role === "assistant" && msgs[i].linaPose) {
+            return msgs[i].linaPose;
+          }
+        }
+        return "lina-ola.png";
+      }, [activeConversation?.messages, isStreaming]);
+
       const rootAccentStyle = accentColor
         ? { "--glina-accent": accentColor, "--glina-accent-text": accentColor }
         : undefined;
@@ -3044,7 +3486,11 @@
 
       const widgetBody = (
         <div className="relative flex-1 min-h-0 h-full w-full overflow-hidden">
-          <MockCompanySite isMobile={isMobile} />
+          <MockCompanySite
+            isMobile={isMobile}
+            widgetOpen={widgetOpen}
+            onQuickAsk={handleMockQuickAsk}
+          />
           <FloatingWidgetOverlay
             isMobile={isMobile}
             isOpen={widgetOpen}
@@ -3058,6 +3504,7 @@
             accentColor={accentColor}
             showWelcomeBubble={showWelcomeBubble}
             onDismissBubble={() => setShowWelcomeBubble(false)}
+            linaPose={currentLinaPose}
           >
             {sharedChat}
           </FloatingWidgetOverlay>
