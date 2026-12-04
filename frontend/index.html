@@ -1164,7 +1164,7 @@
         <div className={`flex items-start ${compact ? "gap-2.5" : "gap-3.5"} group`}>
           <div className={`${compact ? "w-9 h-9 rounded-xl" : "w-11 h-11 rounded-2xl"} overflow-hidden glina-bg-2 border glina-border shrink-0`}>
             <img
-              src={isStreaming ? "/assets/lina/lina-pensando.png" : `/assets/lina/${message.linaPose || "lina-explicando.png"}`}
+              src={isStreaming && !message.content ? "/assets/lina/lina-pensando.png" : `/assets/lina/${message.linaPose || "lina-explicando.png"}`}
               alt="Lina IA"
               className="w-full h-full object-cover object-top origin-top block"
             />
@@ -1698,7 +1698,7 @@
 
       const refreshLogsSilent = async () => {
         try {
-          const r = await fetch("/api/v1/logs?limit=8");
+          const r = await fetch("/api/v1/logs?limit=50");
           if (r.ok) setLogsData(await r.json());
         } catch (err) {}
       };
@@ -1734,7 +1734,7 @@
         }
       };
 
-      const loadTechData = () => fetchTechJson("logs", "/api/v1/logs?limit=8", undefined, setLogsData);
+      const loadTechData = () => fetchTechJson("logs", "/api/v1/logs?limit=50", undefined, setLogsData);
       const runEvaluate = () => fetchTechJson("eval", "/api/v1/evaluate", { method: "POST" }, setEvalResult);
       const runTriage = () => fetchTechJson("triage", "/api/v1/security/triage", { method: "POST" }, setTriageResult);
       const runSimulateScenario = (label, payload) =>
@@ -1773,7 +1773,10 @@
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-[11px] font-mono glina-muted">
-                    {logsData.security_events?.length || 0} eventos
+                    {(() => {
+                      const n = logsData.security_events?.length || 0;
+                      return `${n}${n >= 50 ? "+" : ""} eventos`;
+                    })()}
                   </span>
                   <button
                     type="button"
@@ -1897,9 +1900,6 @@
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
                     <button type="button" disabled={!!loadingTech} onClick={runEvaluate} className="glina-text opacity-80 hover:opacity-100 hover:underline font-medium disabled:opacity-40">
                       {loadingTech === "eval" ? "Rodando Benchmark..." : "Rodar Benchmark (36 casos)"}
-                    </button>
-                    <button type="button" disabled={!!loadingTech} onClick={runTriage} className="glina-muted hover:glina-text hover:underline disabled:opacity-40">
-                      {loadingTech === "triage" ? "Gerando Triagem..." : "Gerar Triagem de Logs com IA"}
                     </button>
                     <button type="button" disabled={!!loadingTech} onClick={loadTechData} className="glina-muted hover:glina-text hover:underline disabled:opacity-40">
                       {loadingTech === "logs" ? "Atualizando Logs..." : "Atualizar Logs SQLite"}
@@ -2277,14 +2277,17 @@
       showPoweredBy = false,
       accentColor = null,
     }) {
+      const scrollContainerRef = useRef(null);
       const bottomRef = useRef(null);
       const prevRefDateRef = useRef(refDate);
       const prevConvIdRef = useRef(conversation?.id || null);
       const [pendingResendDate, setPendingResendDate] = useState(null);
 
-      // Auto-scroll to latest message
+      // Auto-scroll only when the user is already near the bottom (avoids scroll fighting)
       useEffect(() => {
-        if (bottomRef.current) {
+        const el = scrollContainerRef.current;
+        if (!bottomRef.current) return;
+        if (!el || el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
           bottomRef.current.scrollIntoView({ behavior: "smooth" });
         }
       }, [conversation?.messages, isStreaming]);
@@ -2395,7 +2398,7 @@
           ) : (
             <React.Fragment>
               {/* Scrollable message area */}
-              <div className="flex-1 min-h-0 overflow-y-auto">
+              <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto">
                 {messages.length === 0 ? (
                   /* Empty Chat Home Screen (full-body Lina kept here) */
                   <div className={`min-h-full max-w-[768px] mx-auto ${compact ? (isWideWidget ? "px-5 py-7" : "px-3 py-5") : "px-4 py-10"} flex flex-col items-center justify-center`}>
@@ -2892,8 +2895,8 @@
               type="button"
               onClick={onOpen}
               aria-label="Abrir chat Lina Compliance"
-              style={{ backgroundColor: btnBg, color: "#ffffff" }}
-              className="absolute bottom-5 right-5 z-30 w-14 h-14 rounded-full shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent animate-widget-pulse"
+              style={accentColor ? { backgroundColor: accentColor, color: "#ffffff" } : undefined}
+              className={`absolute bottom-5 right-5 z-30 w-14 h-14 rounded-full shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent animate-widget-pulse ${accentColor ? "" : "glina-btn"}`}
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />

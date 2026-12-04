@@ -29,14 +29,15 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 A aplicação entrega uma SPA sem login e sem instalação prévia (item **9.2-A** do Edital) com a identidade visual clara/escura oficial do Hacklab Glina, barra de prévia em **4 modos** (`Tela cheia` / `Widget flutuante` × `Desktop` / `Celular`, persistidos em `localStorage`) e duas visões integradas na barra lateral:
 
 - **Prévia em 4 Modos (`Tela cheia` / `Widget flutuante` × `Desktop` / `Celular`):**
-  - Em `Widget flutuante`, renderiza sobre um site mock desfocado da Estrutura Horizonte (FICTÍCIO), com botão circular flutuante, bolha de boas-vindas e painel `380×560px` no Desktop ou bottom-sheet em `Celular` (`390×844px` com drawer interno na barra lateral).
-- **Chat Estilo Claude/ChatGPT:**
+  - Em `Widget flutuante`, renderiza sobre o portal simulado interativo da Estrutura Horizonte (FICTÍCIO) — com botões do hero e 3 cartões de serviço clicáveis que abrem o widget já disparando a pergunta correspondente — além de botão circular flutuante, bolha de boas-vindas e painel redimensionável no Desktop ou bottom-sheet em `Celular` (`390×844px` com drawer interno na barra lateral).
+- **Chat Estilo Claude/ChatGPT com Caixa de Vidro:**
   - Sidebar com histórico de conversas agrupado (*Hoje*, *Ontem*, *Últimos 7 dias*), criação rápida (`Ctrl+K` / `⌘K`), renomeação, exclusão e cards iniciais de sugestão (*Prazo de resgate*, *Cálculo de cotas*, *Documentos do KYC*, *Comparar versões*).
-  - **Seletor de Vigência Temporal** no cabeçalho (`15/09/2026 (v1)`, `28/10/2026 (v2)`, `15/02/2027 (v3)`) para testar viagem no tempo ao vivo.
-  - Respostas com as 4 poses da Lina (`ola`, `pensando`, `explicando`, `alerta`), pílulas expansíveis com a citação literal verificada (`fonte`, `versao`, `item`, `vigencia`, `trecho_literal`), exibição de `memoria_calculo.formula`, `historical_context` (etiqueta `histórico`) e `limite_da_informacao`, além de ações de copiar, regenerar, editar pergunta e feedback.
-- **Guia de Prompts da Banca & Auditoria Técnica (`Prompts de Teste (Banca)`):**
+  - **Barra Time-Travel + Radar da Base** visível no cabeçalho (`15/09/26 · v1`, `28/10/26 · v2`, `15/02/27 · v3`) ligada em `GET /api/v1/documents?data_referencia=...` (badges `VIGENTE / HISTÓRICO / FUTURO` ao vivo), popover dedicado para `Meu cadastro (KYC)` e chip de reenvio rápido ao trocar de era no meio da conversa.
+  - Respostas com as 4 poses da Lina (`ola`, `pensando`, `explicando`, `alerta`), pílulas expansíveis com a citação literal verificada (`fonte`, `versao`, `item`, `vigencia`, `trecho_literal`), cartões estruturados para `memoria_calculo.formula`, `limite_da_informacao` e `encaminhamento_humano.protocolo_ticket` (com cópia 1-clique), além do recibo expansível **Caixa de Vidro** (`acao`, `status_crag`, documentos vigentes vs. filtrados, `spotlighting_aplicado`, `latencia_ms` e `hash_auditoria_sha256` copiável).
+- **Laboratório AppSec 1-Clique, Guia de Prompts & Auditoria Técnica (`Prompts de Teste (Banca)`):**
+  - **Laboratório de Ataques AppSec (1-Clique)** no topo da aba conectado a `POST /api/v1/security/simulate-attack` (6 playbooks isolados em `sim_attack_bucket`: `SQL_INJECTION`, `VULN_SCANNER_PROBE`, `BRUTE_FORCE_AUTH`, `RATE_LIMIT_BURST`, `DIRECT_PROMPT_INJECTION`, `INDIRECT_PROMPT_INJECTION`), com contador de eventos SQLite e botão integrado de **Triagem IA (Spotlighting)** (`POST /api/v1/security/triage`).
   - Roteiro curado em 4 categorias (*Vigência Temporal*, *Cálculo Decimal & KYC*, *Abstenção Segura & Regras da Lina*, *Segurança: Prompt Injection & WAF*) com botões **Copiar** e **Testar no chat →** (disparo direto em `POST /api/v1/ask`).
-  - Painel expansível de **Auditoria Técnica** para acionar cenários de borda em `POST /api/v1/simulate` (*Conflito Vigente*, *Remoção de Fonte*, *Corpus Adversarial*), executar o benchmark ao vivo (`POST /api/v1/evaluate`), inspecionar eventos do SQLite (`GET /api/v1/logs`) e gerar a **Triagem de Logs com IA** (`POST /api/v1/security/triage` exibindo `resumo_incidente`, `onde_olhar` e `acao_imediata`).
+  - Painel expansível de **Auditoria Técnica** para acionar cenários de borda em `POST /api/v1/simulate` (*Conflito Vigente*, *Remoção de Fonte*, *Corpus Adversarial*), executar o benchmark ao vivo (`POST /api/v1/evaluate`) e inspecionar eventos do SQLite (`GET /api/v1/logs`).
 
 ---
 
@@ -80,7 +81,7 @@ lina-compliance-guard/
 ├── Dockerfile
 ├── .dockerignore
 ├── .env.example
-├── requirements.txt       # 4 dependências diretas: fastapi, uvicorn, httpx, google-genai
+├── requirements.txt       # 5 dependências diretas: fastapi, opentelemetry-api, uvicorn, httpx, google-genai
 ├── LICENSE                # Aviso de cessão de PI (Edital 13.1/13.8) + MIT License
 └── README.md
 ```
@@ -192,6 +193,7 @@ Todas as dependências e ativos do ambiente de execução foram inventariados a 
 | Pacote | Versão (`requirements.txt` / `.venv`) | Licença | Finalidade |
 |---|---|---|---|
 | `fastapi` | `>=0.115.0` (`0.165.0`) | **MIT** | Framework da API REST, validação de entrada e entrega da SPA |
+| `opentelemetry-api` | `>=1.44.0,<1.46.0` (`1.45.2`) | **Apache-2.0** | Interface de instrumentação/telemetria (pin de compatibilidade ASGI/FastAPI) |
 | `uvicorn` | `>=0.32.0` (`0.55.0`) | **BSD-3-Clause** | Servidor ASGI para execução da API FastAPI |
 | `httpx` | `>=0.27.0` (`0.29.0`) | **BSD-3-Clause** | Cliente HTTP (suporte a `TestClient` e transporte SDK) |
 | `google-genai` | `>=1.0.0` (`3.6.1`) | **Apache-2.0** | SDK oficial do Google Gemini (`gemini-3.1-flash-lite`) em modo híbrido |
@@ -222,7 +224,6 @@ Todas as dependências e ativos do ambiente de execução foram inventariados a 
 | `charset-normalizer` | `3.5.3` | **MIT** | Detecção de encoding usada por `requests` |
 | `tenacity` | `9.1.4` | **Apache-2.0** | Políticas de retry do SDK `google-genai` |
 | `distro` | `1.9.0` | **Apache-2.0** | Metadados de plataforma |
-| `opentelemetry-api` | `1.45.2` | **Apache-2.0** | Interface de instrumentação/telemetria |
 | `cryptography` | `50.0.2` | **Apache-2.0 OR BSD-3-Clause** | Primitivas criptográficas usadas por `google-auth` |
 | `cffi` | `2.1.1` | **MIT-0** | Interface C usada por `cryptography` |
 | `pycparser` | `3.12` | **BSD-3-Clause** | Parser C usado por `cffi` |
