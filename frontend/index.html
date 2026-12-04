@@ -342,7 +342,12 @@
               ? `${detailText} (HTTP 403)`
               : `Requisição bloqueada (HTTP 403): ${detailText}`;
           } else if (res.status === 429) {
-            fullText = `Limite de requisições excedido (HTTP 429): ${detailText}`;
+            const retrySec = errData.retry_after || res.headers.get("Retry-After");
+            const retryNote = retrySec ? ` (aguarde ${retrySec}s)` : "";
+            const alreadyLimit = /^limite de requisi/i.test(detailText);
+            fullText = alreadyLimit
+              ? `${detailText}${retryNote} (HTTP 429)`
+              : `Limite de requisições excedido (HTTP 429): ${detailText}${retryNote}`;
           } else if (res.status === 413) {
             fullText = `Payload grande demais (HTTP 413): ${detailText}`;
           } else if (res.status >= 500) {
@@ -857,7 +862,7 @@
               aria-hidden="true"
               className={`${
                 contained ? "absolute" : "absolute md:hidden"
-              } inset-0 z-30 bg-black/40 backdrop-blur-xs transition-opacity`}
+              } inset-0 z-30 bg-black/40 backdrop-blur-sm transition-opacity`}
             />
           )}
 
@@ -885,7 +890,7 @@
                     onCloseMobile();
                   }}
                   aria-label="Nova conversa (Ctrl+K)"
-                  className="flex-1 flex items-center justify-between px-3 py-2.5 rounded-xl glina-card glina-text hover:opacity-90 border glina-border text-sm font-medium shadow-xs transition-all focus:outline-none focus:ring-2 focus:ring-accent"
+                  className="flex-1 flex items-center justify-between px-3 py-2.5 rounded-xl glina-card glina-text hover:opacity-90 border glina-border text-sm font-medium shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-accent"
                 >
                   <span className="flex items-center gap-2">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1129,7 +1134,7 @@
                 </div>
               ) : (
                 <React.Fragment>
-                  <div className="px-4 py-2.5 rounded-2xl rounded-tr-sm glina-card-2 glina-text border glina-border text-[15px] leading-relaxed whitespace-pre-wrap shadow-2xs">
+                  <div className="px-4 py-2.5 rounded-2xl rounded-tr-sm glina-card-2 glina-text border glina-border text-[15px] leading-relaxed whitespace-pre-wrap shadow-sm">
                     {message.content}
                     {message.attachments && message.attachments.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1162,11 +1167,11 @@
       // AI message: left-aligned portrait avatar (full-body Lina stays in empty state)
       return (
         <div className={`flex items-start ${compact ? "gap-2.5" : "gap-3.5"} group`}>
-          <div className={`${compact ? "w-9 h-9 rounded-xl" : "w-11 h-11 rounded-2xl"} overflow-hidden glina-bg-2 border glina-border shrink-0`}>
+          <div className={`${compact ? "w-9 h-9 rounded-xl" : "w-11 h-11 rounded-2xl"} overflow-hidden bg-[#f4ece2] dark:bg-[#3a3028] border glina-border shrink-0`}>
             <img
               src={isStreaming && !message.content ? "/assets/lina/lina-pensando.png" : `/assets/lina/${message.linaPose || "lina-explicando.png"}`}
               alt="Lina IA"
-              className="w-full h-full object-cover object-top origin-top block"
+              className="w-full h-full object-cover object-top scale-[1.38] origin-[50%_18%] block"
             />
           </div>
 
@@ -1380,8 +1385,8 @@
                             <span className="font-mono truncate min-w-0">{meta.detail}</span>
                           </React.Fragment>
                         )}
-                        <span className="shrink-0 opacity-60 ml-0.5" aria-hidden="true">
-                          {showVerifyDetails ? "▾" : "▸"}
+                        <span className="shrink-0 opacity-75 ml-0.5" aria-hidden="true">
+                          · Auditoria {showVerifyDetails ? "▾" : "▸"}
                         </span>
                       </button>
 
@@ -1491,7 +1496,7 @@
                 aria-label="Parar geração"
                 className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 shadow-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
               >
-                <span className="w-2 h-2 rounded-xs bg-accent"></span>
+                <span className="w-2 h-2 rounded-sm bg-accent"></span>
                 Parar geração
               </button>
             </div>
@@ -1507,7 +1512,7 @@
                 onKeyDown={handleKeyDown}
                 placeholder="Envie uma mensagem para a Lina..."
                 aria-label="Mensagem para a IA"
-                className={`flex-1 max-h-[192px] ${compact ? "py-1.5 px-2 text-[13.5px]" : "py-2 px-2 text-[15px]"} bg-transparent glina-text placeholder:opacity-55 resize-none focus:outline-none leading-6`}
+                className={`flex-1 max-h-[192px] ${compact ? "py-1.5 px-2 text-[13.5px]" : "py-2 px-2 text-[15px]"} bg-transparent glina-text placeholder:text-[var(--glina-muted)] placeholder:opacity-100 resize-none focus:outline-none leading-6`}
               />
 
               <button
@@ -1518,7 +1523,7 @@
                 style={canSend && accentColor ? { backgroundColor: accentColor, color: "#ffffff" } : undefined}
                 className={`p-2 rounded-xl shrink-0 transition-all focus:outline-none focus:ring-2 focus:ring-accent ${
                   canSend
-                    ? "glina-btn hover:opacity-90 shadow-xs"
+                    ? "glina-btn hover:opacity-90 shadow-sm"
                     : "glina-card-2 glina-muted opacity-50 cursor-not-allowed"
                 }`}
               >
@@ -1659,7 +1664,7 @@
 
     function PromptGuide({ onTestInChat }) {
       const [copiedKey, setCopiedKey] = useState(null);
-      const [showTechTools, setShowTechTools] = useState(false);
+      const [showTechTools, setShowTechTools] = useState(true);
       const [evalResult, setEvalResult] = useState(null);
       const [triageResult, setTriageResult] = useState(null);
       const [simResult, setSimResult] = useState(null);
@@ -1986,7 +1991,10 @@
                   )}
 
                   <div className="px-3.5 py-2.5 rounded-[8px] bg-black/[0.04] dark:bg-[rgba(255,255,255,0.04)] text-[11px] font-mono space-y-1 max-h-40 overflow-y-auto glina-muted">
-                    <div className="font-sans font-medium">Eventos no SQLite ({logsData.security_events?.length || 0})</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-sans">
+                      <span className="font-medium">Eventos no SQLite ({logsData.security_events?.length || 0})</span>
+                      <span className="text-[10px] glina-muted">Excertos reais ocultos no modo público por privacidade</span>
+                    </div>
                     {(logsData.security_events || []).length === 0 ? (
                       <div>Nenhum evento registrado até o momento.</div>
                     ) : (
@@ -2104,10 +2112,10 @@
             setRadarOpen(false);
           }
         };
-        document.addEventListener("mousedown", onDocClick);
+        document.addEventListener("pointerdown", onDocClick);
         document.addEventListener("keydown", onKey);
         return () => {
-          document.removeEventListener("mousedown", onDocClick);
+          document.removeEventListener("pointerdown", onDocClick);
           document.removeEventListener("keydown", onKey);
         };
       }, [kycOpen, radarOpen]);
@@ -2115,7 +2123,7 @@
       const vigenteCount = docsStatus.filter((d) => d.status_temporal === "VIGENTE").length;
 
       return (
-        <div ref={wrapRef} className="relative inline-flex flex-wrap items-center gap-1.5">
+        <div ref={wrapRef} className="inline-flex flex-wrap items-center gap-1.5">
           {/* Segmented Era Selector (Time-Travel pills) */}
           <div
             role="group"
@@ -2132,7 +2140,7 @@
                   title={`${d.fullDate} (${d.shortLabel})`}
                   onClick={() => onChangeRefDate(d.value)}
                   className={`${compact ? "px-1.5 py-0.5" : "px-2 py-0.5"} rounded-md font-medium whitespace-nowrap transition-all focus:outline-none focus:ring-2 focus:ring-accent ${
-                    active ? "glina-btn shadow-2xs" : "glina-muted hover:opacity-85"
+                    active ? "glina-btn shadow-sm" : "glina-muted hover:opacity-85"
                   }`}
                 >
                   {compact ? d.shortLabel : d.pillLabel}
@@ -2141,124 +2149,130 @@
             })}
           </div>
 
-          {/* Live Document Radar Chip */}
-          <button
-            type="button"
-            aria-expanded={radarOpen}
-            onClick={() => {
-              setRadarOpen((v) => !v);
-              setKycOpen(false);
-            }}
-            title="Ver documentos vigentes, históricos e futuros nesta data"
-            className={`inline-flex items-center gap-1.5 glina-card border glina-border glina-text hover:border-accent transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
-              compact ? "px-2 py-0.5 rounded-md text-[10.5px]" : "px-2.5 py-1 rounded-lg text-xs"
-            }`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full inline-block ${docsError ? "bg-amber-500" : "bg-emerald-500"}`}
-              aria-hidden="true"
-            />
-            <span>Base ativa ({docsLoading && docsStatus.length === 0 ? "…" : vigenteCount})</span>
-          </button>
+          {/* Live Document Radar Chip + individual relative anchor */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-expanded={radarOpen}
+              onClick={() => {
+                setRadarOpen((v) => !v);
+                setKycOpen(false);
+              }}
+              title="Ver documentos vigentes, históricos e futuros nesta data"
+              className={`inline-flex items-center gap-1.5 glina-card border glina-border glina-text hover:border-accent transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
+                compact ? "px-2 py-0.5 rounded-md text-[10.5px]" : "px-2.5 py-1 rounded-lg text-xs"
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full inline-block ${docsError ? "bg-amber-500" : "bg-emerald-500"}`}
+                aria-hidden="true"
+              />
+              <span>Base ativa ({docsLoading && docsStatus.length === 0 ? "…" : vigenteCount})</span>
+            </button>
 
-          {/* KYC Checklist Popover Trigger */}
-          <button
-            type="button"
-            aria-expanded={kycOpen}
-            onClick={() => {
-              setKycOpen((v) => !v);
-              setRadarOpen(false);
-            }}
-            title="Configurar documentos fictícios do meu cadastro (KYC)"
-            className={`inline-flex items-center gap-1.5 glina-card border glina-border glina-text hover:border-accent transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
-              compact ? "px-2 py-0.5 rounded-md text-[10.5px]" : "px-2.5 py-1 rounded-lg text-xs"
-            }`}
-          >
-            <span>{compact ? "KYC" : "Meu cadastro (KYC)"}</span>
-            {Array.isArray(kycDocs) && (
-              <span className="font-mono text-[10px] text-accent font-semibold">{kycDocs.length}/3</span>
+            {radarOpen && (
+              <div
+                className={`absolute ${compact ? "right-0" : "left-0"} top-full z-40 mt-1.5 ${
+                  compact ? "w-[260px] max-w-[calc(100vw-2rem)]" : "w-72 max-w-[calc(100vw-2rem)]"
+                } p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-2`}
+              >
+                <div className="flex items-center justify-between gap-2 border-b glina-border pb-1.5">
+                  <span className="font-semibold text-[11px]">Radar da Base · {formatIsoDateToBr(refDate)}</span>
+                  <span className="font-mono text-[10px] glina-muted">{vigenteCount} vigentes</span>
+                </div>
+
+                {docsError ? (
+                  <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                    Não foi possível consultar /api/v1/documents.
+                  </div>
+                ) : docsStatus.length === 0 ? (
+                  <div className="text-[11px] glina-muted">Carregando documentos…</div>
+                ) : (
+                  <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+                    {docsStatus.map((doc) => {
+                      const st = doc.status_temporal;
+                      const badge =
+                        st === "VIGENTE"
+                          ? { label: "VIGENTE", cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" }
+                          : st === "HISTORICO"
+                            ? { label: "HISTÓRICO", cls: "bg-zinc-500/15 glina-muted border-zinc-500/30" }
+                            : { label: "FUTURO", cls: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30" };
+                      return (
+                        <div key={doc.id} className="p-2 rounded-lg glina-bg border glina-border space-y-0.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-mono text-[11px] font-medium truncate">{doc.id}</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold border shrink-0 ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                          </div>
+                          <div className="text-[10px] glina-muted truncate">
+                            v{doc.versao} · {doc.vigencia}
+                            {doc.supersedes ? ` · substitui ${doc.supersedes}` : ""}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
-          </button>
+          </div>
 
-          {/* Radar Dropdown Panel (anchored to wrapRef so it never clips inside FloatingWidgetOverlay) */}
-          {radarOpen && (
-            <div
-              className={`absolute left-0 top-full z-40 mt-1.5 ${
-                compact ? "w-[260px] max-w-[calc(100%-1rem)]" : "w-72 max-w-[calc(100vw-2rem)]"
-              } p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-2`}
+          {/* KYC Checklist Popover Trigger + individual relative anchor */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-expanded={kycOpen}
+              onClick={() => {
+                setKycOpen((v) => !v);
+                setRadarOpen(false);
+              }}
+              title="Configurar documentos fictícios do meu cadastro (KYC)"
+              className={`inline-flex items-center gap-1.5 glina-card border glina-border glina-text hover:border-accent transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
+                compact ? "px-2 py-0.5 rounded-md text-[10.5px]" : "px-2.5 py-1 rounded-lg text-xs"
+              }`}
             >
-              <div className="flex items-center justify-between gap-2 border-b glina-border pb-1.5">
-                <span className="font-semibold text-[11px]">Radar da Base · {formatIsoDateToBr(refDate)}</span>
-                <span className="font-mono text-[10px] glina-muted">{vigenteCount} vigentes</span>
-              </div>
-
-              {docsError ? (
-                <div className="text-[11px] text-amber-600 dark:text-amber-400">
-                  Não foi possível consultar /api/v1/documents.
-                </div>
-              ) : docsStatus.length === 0 ? (
-                <div className="text-[11px] glina-muted">Carregando documentos…</div>
-              ) : (
-                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
-                  {docsStatus.map((doc) => {
-                    const st = doc.status_temporal;
-                    const badge =
-                      st === "VIGENTE"
-                        ? { label: "VIGENTE", cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30" }
-                        : st === "HISTORICO"
-                          ? { label: "HISTÓRICO", cls: "bg-zinc-500/15 glina-muted border-zinc-500/30" }
-                          : { label: "FUTURO", cls: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30" };
-                    return (
-                      <div key={doc.id} className="p-2 rounded-lg glina-bg border glina-border space-y-0.5">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="font-mono text-[11px] font-medium truncate">{doc.id}</span>
-                          <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold border shrink-0 ${badge.cls}`}>
-                            {badge.label}
-                          </span>
-                        </div>
-                        <div className="text-[10px] glina-muted truncate">
-                          v{doc.versao} · {doc.vigencia}
-                          {doc.supersedes ? ` · substitui ${doc.supersedes}` : ""}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+              <span>{compact ? "KYC" : "Meu cadastro (KYC)"}</span>
+              {Array.isArray(kycDocs) && (
+                <span className="font-mono text-[10px] text-accent font-semibold">{kycDocs.length}/3</span>
               )}
-            </div>
-          )}
+            </button>
 
-          {/* KYC Checklist Dropdown Panel */}
-          {kycOpen && (
-            <div
-              className={`absolute left-0 top-full z-40 mt-1.5 ${
-                compact ? "w-[260px] max-w-[calc(100%-1rem)]" : "w-64 max-w-[calc(100vw-2rem)]"
-              } p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-1.5`}
-            >
-              <div className="font-medium text-[11px] glina-muted">
-                Meu cadastro (KYC · fictício){Array.isArray(kycDocs) ? ` · ${kycDocs.length}/3` : ""}
+            {kycOpen && (
+              <div
+                className={`absolute ${compact ? "right-0" : "left-0"} top-full z-40 mt-1.5 ${
+                  compact ? "w-[250px] max-w-[calc(100vw-2rem)]" : "w-64 max-w-[calc(100vw-2rem)]"
+                } p-3 rounded-xl glina-card border glina-border shadow-lg text-xs glina-text space-y-1.5`}
+              >
+                <div className="font-medium text-[11px] glina-muted">
+                  Meu cadastro (KYC · fictício){Array.isArray(kycDocs) ? ` · ${kycDocs.length}/3 enviados` : " · não informado"}
+                </div>
+                {KYC_DOC_OPTIONS.map((d) => {
+                  const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
+                  return (
+                    <label key={d.key} className="flex items-center gap-2 cursor-pointer text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const cur = Array.isArray(kycDocs) ? kycDocs : [];
+                          onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
+                        }}
+                      />
+                      <span>{d.label}</span>
+                    </label>
+                  );
+                })}
+                <button
+                  type="button"
+                  className={`underline text-[11px] pt-1 ${kycDocs === null ? "glina-text font-medium" : "glina-muted"}`}
+                  onClick={() => onChangeKycDocs(null)}
+                >
+                  {kycDocs === null ? "Não informar (ativo)" : "Limpar (não informar)"}
+                </button>
               </div>
-              {KYC_DOC_OPTIONS.map((d) => {
-                const checked = Array.isArray(kycDocs) && kycDocs.includes(d.key);
-                return (
-                  <label key={d.key} className="flex items-center gap-2 cursor-pointer text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(e) => {
-                        const cur = Array.isArray(kycDocs) ? kycDocs : [];
-                        onChangeKycDocs(e.target.checked ? [...cur, d.key] : cur.filter((k) => k !== d.key));
-                      }}
-                    />
-                    <span>{d.label}</span>
-                  </label>
-                );
-              })}
-              <button type="button" className="underline glina-muted text-[11px] pt-1" onClick={() => onChangeKycDocs(null)}>
-                Não informar
-              </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       );
     }
@@ -2368,6 +2382,17 @@
                   />
                 )}
               </div>
+
+              <button
+                type="button"
+                aria-pressed={viewMode === "lab"}
+                onClick={() => onChangeViewMode(viewMode === "lab" ? "chat" : "lab")}
+                className={`px-2.5 py-1 rounded-lg border glina-border text-xs font-medium transition-opacity hover:opacity-85 ${
+                  viewMode === "lab" ? "glina-btn" : "glina-card glina-text"
+                }`}
+              >
+                {viewMode === "lab" ? "← Voltar ao Chat" : "Lab & Prompts"}
+              </button>
             </header>
           ) : (
             /* Compact inline controls inside widget/bottom-sheet so Time-Travel, Radar, KYC & Prompts stay accessible */
@@ -2391,7 +2416,7 @@
                   viewMode === "lab" ? "glina-btn" : "glina-card glina-text"
                 }`}
               >
-                {viewMode === "lab" ? "← Chat" : "Prompts"}
+                {viewMode === "lab" ? "← Chat" : "Lab & Prompts"}
               </button>
             </div>
           )}
@@ -2425,20 +2450,22 @@
                       Tire dúvidas sobre regulamentos fictícios, cálculos de cotas, vigência temporal ou documentos KYC.
                     </p>
 
-                    <div className={`grid ${compact ? (isWideWidget ? "grid-cols-2 gap-2.5" : "grid-cols-1 gap-2") : "grid-cols-1 sm:grid-cols-2 gap-3"} w-full max-w-[660px]`}>
+                    <div className={`grid ${compact ? "grid-cols-2 gap-2" : "grid-cols-1 sm:grid-cols-2 gap-3"} w-full max-w-[660px]`}>
                       {SUGGESTION_CARDS.map((card, idx) => (
                         <button
                           key={idx}
                           type="button"
                           onClick={() => handleChatSend(card.prompt, [])}
-                          className={`text-left ${compact && !isWideWidget ? "p-3 rounded-xl" : "p-4 rounded-2xl"} glina-card border glina-border hover:border-accent hover:shadow-sm transition-all group focus:outline-none focus:ring-2 focus:ring-accent`}
+                          className={`text-left ${compact && !isWideWidget ? "p-2.5 rounded-xl" : "p-4 rounded-2xl"} glina-card border glina-border hover:border-accent hover:shadow-sm transition-all group focus:outline-none focus:ring-2 focus:ring-accent`}
                         >
-                          <div className={`${compact && !isWideWidget ? "text-xs" : "text-sm"} font-semibold text-zinc-800 dark:text-zinc-100 group-hover:text-accent transition-colors`}>
+                          <div className={`${compact && !isWideWidget ? "text-xs leading-snug" : "text-sm"} font-semibold glina-text group-hover:text-accent transition-colors`}>
                             {card.title}
                           </div>
-                          <div className={`${compact && !isWideWidget ? "text-[11px]" : "text-xs"} text-zinc-500 dark:text-zinc-400 mt-0.5`}>
-                            {card.subtitle}
-                          </div>
+                          {(!compact || isWideWidget) && (
+                            <div className="text-xs glina-muted mt-0.5">
+                              {card.subtitle}
+                            </div>
+                          )}
                         </button>
                       ))}
                     </div>
@@ -2468,7 +2495,7 @@
               {/* Quick Time-Travel Resend Chip when refDate changes mid-conversation */}
               {pendingResendDate && lastUserMessage && !isStreaming && (
                 <div className={`w-full shrink-0 ${compact ? "px-2.5 pt-1" : "max-w-[768px] mx-auto px-4 pt-1"} flex justify-center`}>
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full glina-card border border-accent/40 shadow-xs text-[11px] glina-text">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full glina-card border border-accent/40 shadow-sm text-[11px] glina-text">
                     <button
                       type="button"
                       onClick={() => handleChatSend(lastUserMessage, [], pendingResendDate)}
@@ -2541,7 +2568,7 @@
                 aria-pressed={displayMode === "fullscreen"}
                 style={displayMode === "fullscreen" ? activeStyle : undefined}
                 className={`px-2.5 py-1 rounded-md font-medium transition-all ${
-                  displayMode === "fullscreen" ? "glina-btn shadow-2xs" : "glina-muted hover:opacity-85"
+                  displayMode === "fullscreen" ? "glina-btn shadow-sm" : "glina-muted hover:opacity-85"
                 }`}
               >
                 Tela cheia
@@ -2552,7 +2579,7 @@
                 aria-pressed={displayMode === "widget"}
                 style={displayMode === "widget" ? activeStyle : undefined}
                 className={`px-2.5 py-1 rounded-md font-medium transition-all ${
-                  displayMode === "widget" ? "glina-btn shadow-2xs" : "glina-muted hover:opacity-85"
+                  displayMode === "widget" ? "glina-btn shadow-sm" : "glina-muted hover:opacity-85"
                 }`}
               >
                 Widget flutuante
@@ -2567,7 +2594,7 @@
                 aria-pressed={deviceMode === "desktop"}
                 style={deviceMode === "desktop" ? activeStyle : undefined}
                 className={`px-2.5 py-1 rounded-md font-medium transition-all inline-flex items-center gap-1.5 ${
-                  deviceMode === "desktop" ? "glina-btn shadow-2xs" : "glina-muted hover:opacity-85"
+                  deviceMode === "desktop" ? "glina-btn shadow-sm" : "glina-muted hover:opacity-85"
                 }`}
               >
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -2583,7 +2610,7 @@
                 aria-pressed={deviceMode === "mobile"}
                 style={deviceMode === "mobile" ? activeStyle : undefined}
                 className={`px-2.5 py-1 rounded-md font-medium transition-all inline-flex items-center gap-1.5 ${
-                  deviceMode === "mobile" ? "glina-btn shadow-2xs" : "glina-muted hover:opacity-85"
+                  deviceMode === "mobile" ? "glina-btn shadow-sm" : "glina-muted hover:opacity-85"
                 }`}
               >
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -2968,8 +2995,8 @@
                 {/* Mobile Sheet Header */}
                 <div className="px-3.5 py-2 border-b glina-border glina-card flex items-center justify-between gap-2 shrink-0">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-full glina-bg-2 border glina-border overflow-hidden shrink-0">
-                      <img src={`/assets/lina/${linaPose || "lina-ola.png"}`} alt="Lina" className="w-full h-full object-cover object-top origin-top block" />
+                    <div className="w-9 h-9 rounded-full bg-[#f4ece2] dark:bg-[#3a3028] border glina-border overflow-hidden shrink-0">
+                      <img src={`/assets/lina/${linaPose || "lina-ola.png"}`} alt="Lina" className="w-full h-full object-cover object-top scale-[1.38] origin-[50%_18%] block" />
                     </div>
                     <div className="min-w-0">
                       <div className="text-sm font-semibold truncate">Lina Compliance</div>
@@ -3054,8 +3081,8 @@
                 className="px-3.5 py-2.5 border-b glina-border glina-card flex items-center justify-between gap-2 shrink-0"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-full glina-bg-2 border glina-border overflow-hidden shrink-0">
-                    <img src={`/assets/lina/${linaPose || "lina-ola.png"}`} alt="Lina" className="w-full h-full object-cover object-top origin-top block" />
+                  <div className="w-9 h-9 rounded-full bg-[#f4ece2] dark:bg-[#3a3028] border glina-border overflow-hidden shrink-0">
+                    <img src={`/assets/lina/${linaPose || "lina-ola.png"}`} alt="Lina" className="w-full h-full object-cover object-top scale-[1.38] origin-[50%_18%] block" />
                   </div>
                   <div className="min-w-0">
                     <div className="text-sm font-semibold truncate">Lina Compliance</div>
@@ -3111,7 +3138,7 @@
               width: `${width}px`,
               height: `${height}px`,
               maxWidth: "100%",
-              maxHeight: "calc(100dvh - 108px)",
+              maxHeight: "100%",
             }}
             className="relative my-auto rounded-[42px] border-[10px] border-zinc-900 dark:border-zinc-800 shadow-2xl glina-bg overflow-hidden flex flex-col shrink-0"
           >
