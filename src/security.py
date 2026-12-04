@@ -590,7 +590,11 @@ def triage_logs(
 
     onde_olhar: list[str] = []
     for e in events[:6]:
-        trecho_view = "[oculto]" if redact else e["payload_excerpt"][:80]
+        if redact and not e.get("is_simulated"):
+            trecho_view = "[oculto]"
+        else:
+            prefix = "[SIMULADO] " if (redact and e.get("is_simulated")) else ""
+            trecho_view = f"{prefix}{e['payload_excerpt'][:80]}"
         onde_olhar.append(
             f"Evento #{e['id']} [{e['event_type']}] em {e['endpoint']} | origem={e['ip_hash']} "
             f"| regra={e['rule_triggered']} (HTTP {e['http_status']}) | trecho=\"{trecho_view}\""

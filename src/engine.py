@@ -385,7 +385,16 @@ SYNONYM_MAP: dict[str, list[str]] = {
     "custos": ["taxa", "fixa"],
     "compro": ["cota", "cotas", "aquisicao"],
     "comprar": ["cota", "cotas", "aquisicao"],
+    "investir": ["aquisicao", "cotas", "aplicativo"],
     "converto": ["conversao", "saldo", "cota", "taxa"],
+    "converter": ["conversao", "saldo", "cota", "taxa"],
+    "digitalizado": ["pdf", "imagem", "enviados", "arquivos"],
+    "digitalizados": ["pdf", "imagem", "enviados", "arquivos"],
+    "residencia": ["endereco", "comprovante", "kyc"],
+    "cobram": ["taxa", "fixa", "aquisicao"],
+    "render": ["rentabilidade", "garante", "perdas"],
+    "negativo": ["perdas", "saldo", "rentabilidade"],
+    "pego": ["resgate", "solicitar", "dias"],
     "identidade": ["validar", "identidade", "kyc", "arquivos"],
     "validada": ["validar", "identidade", "kyc"],
     "cadastro": ["ficha", "cadastral", "kyc", "documentos"],
@@ -428,10 +437,10 @@ GATE_STOPWORDS = frozenset(
     ja nao sim mais menos muito muita pouco todo toda todos todas cada outro outra
     ser sou e era foi sao estar esta estou estao estava ter tem tenho tinha ha havia haver
     fazer faco faz fiz fizer fizesse faria fazendo feito vai vou
-    qual quais quanto quanta quantos quantas como onde quando quem porque pq
+    qual quais quanto quanta quantos quantas como onde quando quem porque pq oque
     posso pode podem poderia podia podiam conseguia dava consigo consegue preciso precisa precisam devo deve devem
     quero queria gostaria saber sabe dizer diga fala falar explique explica
-    aqui ali la hoje agora ainda entao certo ok tipo coisa coisas algum alguma alguns algumas
+    aqui ali la hoje agora ainda entao certo ok tbm tb tipo coisa coisas algum alguma alguns algumas
     lina ola oi favor obrigado obrigada duvida pergunta
     apos ate entre sobre depois antes desde
     us usd r
@@ -488,6 +497,9 @@ GATE_SYNONYMS: dict[str, tuple[str, ...]] = {
     "periodo": ("prazo",), "casa": ("endereco",), "site": ("aplicativo", "canal"),
     "portal": ("aplicativo", "canal"), "web": ("aplicativo", "canal"), "navegador": ("aplicativo", "canal"),
     "calculo": ("cotas", "taxa"), "calculos": ("cotas", "taxa"), "calcular": ("cotas", "taxa"), "calcula": ("cotas", "taxa"),
+    "residencia": ("endereco",), "cobram": ("taxa",), "cobra": ("taxa",), "render": ("rentabilidade",),
+    "rende": ("rentabilidade",), "negativo": ("perdas",), "pego": ("resgate",), "pegar": ("resgate",),
+    "digitalizado": ("pdf", "imagem"), "digitalizados": ("pdf", "imagem"), "fundo": ("estrutura",),
     "entram": ("contem",), "incluem": ("contem",), "inclui": ("contem",), "kyc": ("kyc",), "faq": ("faq",),
 }
 
@@ -1387,7 +1399,7 @@ class ComplianceEngine:
         )
         num_pat = r"(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
         usd_matches = re.findall(
-            rf"(?:us\$|usd|(?<![a-z])\$)\s*{num_pat}|\b{num_pat}\s*dolares\b",
+            rf"(?:us\$|usd|(?<![a-z])\$)\s*{num_pat}|\b{num_pat}\s*(?:dolares|usd|us\$)\b",
             norm_q,
         )
         usd_amounts: list[Decimal] = []
@@ -1428,7 +1440,7 @@ class ComplianceEngine:
             return None
 
         asks_quota_calc = bool(
-            usd_amounts and re.search(r"\b(?:cotas?|quantas?|compro|comprar|converto|saldo\s+convertido)\b", norm_q)
+            usd_amounts and re.search(r"\b(?:cotas?|quantas?|compro|comprar|convert\w*|saldo\s+convertido)\b", norm_q)
         )
         if not asks_quota_calc:
             return None
@@ -2083,6 +2095,12 @@ class ComplianceEngine:
         allowed_nums = {_norm_num(n) for n in num_token_re.findall(value_blob_clean)}
         allowed_nums |= set(num_token_re.findall(value_blob_clean))
         text_for_nums = re.sub(r"\b100%\s*fict[ií]ci[oa]s?\b", " ", text, flags=re.IGNORECASE)
+        text_for_nums = re.sub(
+            r"\bvers[aã]o\s+(\d+)\b",
+            lambda m: " " if f"{m.group(1)}.0" in exact_literals else m.group(0),
+            text_for_nums,
+            flags=re.IGNORECASE,
+        )
         for num in num_token_re.findall(text_for_nums):
             if num not in exact_literals and _norm_num(num) not in allowed_nums and num not in allowed_nums:
                 return False
@@ -2217,7 +2235,7 @@ class ComplianceEngine:
         raw_text, model_used, fallback_reason = call_gemini_chain(
             system_instruction=system_instruction,
             user_prompt=user_prompt,
-            max_output_tokens=220,
+            max_output_tokens=320,
             purpose="ask",
             thinking_budget=0,
             caller=self.llm_caller,
@@ -2281,7 +2299,11 @@ class ComplianceEngine:
 
         # 1b. Pure conversational greeting (avoid forcing regulatory clauses onto "oi")
         if plan is None and re.match(
-            r"^(?:oi+|ol[aá]+|hey|hello|hi|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|e\s+ai)[\s!?.]*$",
+            r"^(?:(?:oi+|ol[aá]+|hey|hello|hi|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|e\s+ai)|"
+            r"(?:o\s*que\s+(?:voce|vc)\s+(?:pode\s+fazer|faz|sabe\s+fazer|responde)|"
+            r"quem\s+(?:e|eh)\s+(?:voce|vc|a\s+lina)|"
+            r"como\s+(?:voce|vc)\s+(?:pode\s+)?(?:me\s+)?ajudar?|"
+            r"em\s+que\s+(?:voce|vc)\s+(?:pode\s+)?(?:me\s+)?ajudar?))[\s!?.]*$",
             norm_q,
         ):
             plan = {
@@ -2797,7 +2819,8 @@ class ComplianceEngine:
                     asks_before_strict = bool(re.search(r"\bantes\s+de\b", norm_q))
                     # "com 20 dias", "há 25 dias", "faz 35 dias", "depois de 2 meses", "comprei há 3 semanas"
                     m_days = re.search(
-                        r"(?:antes\s+de|depois\s+de|apos|com|ha|faz)\s+(\d+)\s+(dias?|semanas?|mes|meses)\b", norm_q
+                        r"(?:antes\s+de|depois\s+de|apos|com|ha|faz)\s+(?:(?:completar|fazer|passar|fechar)\s+)?(\d+)\s+(dias?|semanas?|mes|meses)\b",
+                        norm_q,
                     )
                     asks_at_days = bool(m_days) and not asks_before_strict
                     requested_days = None

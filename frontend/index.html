@@ -148,7 +148,7 @@
   </style>
 </head>
 <body class="glina-bg glina-text font-sans antialiased transition-colors duration-200">
-  <div id="root"></div>
+  <div id="root"><div style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:Inter,system-ui,sans-serif;font-size:14px;color:#5c544b;">Carregando Lina Compliance…</div></div>
 
   <script type="text/babel">
     const { useState, useReducer, useEffect, useRef, useMemo } = React;
@@ -1012,7 +1012,7 @@
                       : "glina-card glina-text hover:opacity-90"
                   }`}
                 >
-                  <span>{viewMode === "lab" ? "← Voltar ao Chat" : "Prompts de Teste (Banca)"}</span>
+                  <span>{viewMode === "lab" ? "← Voltar ao Chat" : "Prompts & Lab AppSec"}</span>
                   <span className="font-mono text-[10px] opacity-75">Guia</span>
                 </button>
               </div>
