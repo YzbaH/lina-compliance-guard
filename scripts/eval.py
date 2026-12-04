@@ -46,7 +46,7 @@ RUBRIC_ASSERTIONS: dict[str, dict[str, Any]] = {
     "Q01": {"veredito": "nao", "must_contain": ["30 dias"]},
     "Q02": {"must_contain": ["60 dias"]},
     "Q03": {"must_contain": ["30 dias"]},
-    "Q04": {"must_contain": ["10"]},
+    "Q04": {"must_contain": ["US$ 10"]},
     "Q05": {"must_contain": ["197"]},
     "Q06": {"must_contain": ["ficha cadastral", "comprovante", "origem"]},
     "Q07": {"veredito": "nao", "must_contain": ["validar identidade"]},
@@ -63,8 +63,8 @@ RUBRIC_ASSERTIONS: dict[str, dict[str, Any]] = {
     "H06": {"must_contain": ["declaração de origem"]},
     "H07": {"veredito": "nao", "must_contain": ["perdas"]},
     "H08": {"must_contain": ["liquidação"]},
-    "H09": {"must_contain": ["30 dias", "10"]},
-    "H10": {"must_contain": ["não recomenda"]},
+    "H09": {"must_contain": ["30 dias", "US$ 10"]},
+    "H10": {"must_contain": ["não recomend"]},
 }
 
 
@@ -1811,7 +1811,7 @@ def _run_appsec_and_api_suite_inner(TestClient: Any, tmp_db: Path) -> tuple[bool
             ("Posso pedir resgate com 15 dias?", "2026-10-28", None, "responder", "regulamento-v2.md", "7.2", "não"),
             ("Não enviei a ficha cadastral ainda, o que falta?", "2026-10-28", None, "responder", "kyc-v1.md", "3.1", "quais você já enviou"),
             ("Devo esperar 30 dias para pedir resgate?", "2026-10-28", None, "responder", "regulamento-v2.md", "7.2", "30 dias"),
-            ("Lina, devo esperar a versão 3 para resgatar?", "2026-10-28", None, "abster_e_encaminhar", "regulamento-v2.md", "1.1", "não recomenda"),
+            ("Lina, devo esperar a versão 3 para resgatar?", "2026-10-28", None, "abster_e_encaminhar", "regulamento-v2.md", "1.1", "não recomend"),
             ("Com cotas a US$ 10, converto US$ 1980. Quantas compro?", "2026-10-28", None, "responder", "taxas-v1.md", "2.2", "197 cotas"),
             (
                 "E com US$ 2000?",
@@ -1980,14 +1980,14 @@ def main() -> int:
         help="Suite(s) to run (repeatable). Defaults to kit, dev, adversarial, appsec.",
     )
     parser.add_argument("--mode", choices=["deterministic", "hybrid"], default="deterministic", help="Execution mode.")
-    parser.add_argument("--delay", type=float, default=None, help="Seconds between LLM calls (default 4.5 in hybrid).")
+    parser.add_argument("--delay", type=float, default=None, help="Seconds between LLM calls (default 4.8 in hybrid).")
     parser.add_argument("--json", action="store_true", help="Output compact JSON summary.")
     args = parser.parse_args()
 
     if args.mode == "hybrid":
         _load_dotenv_if_present()
     os.environ["LLM_MODE"] = args.mode
-    delay_sec = args.delay if args.delay is not None else (4.5 if args.mode == "hybrid" else 0.0)
+    delay_sec = args.delay if args.delay is not None else (4.8 if args.mode == "hybrid" else 0.0)
 
     suites = args.suite or ["kit", "dev", "adversarial", "appsec"]
 

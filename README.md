@@ -12,6 +12,23 @@ Assistente de compliance em português simples (Desafio **D-07 · Compliance que
 
 ---
 
+## RAG Genérico vs. Lina Compliance Guard
+
+| Cenário de Risco | RAG Genérico (LLM puro) | Lina Compliance Guard |
+|---|---|---|
+| **Versões conflitantes / vigência** | Mistura `v1` (60 dias), `v2` (30 dias) e `v3` futura no mesmo prompt | Filtra por `data_referencia` (`VIGENTE / HISTÓRICO / FUTURO`) + grafo `supersedes` antes do ranking |
+| **Cálculo de taxas e cotas** | Aritmética aproximada por LLM; inventa câmbio ou erra milhar PT-BR | Calculadora determinística em `Decimal` lendo taxas da cláusula vigente + `memoria_calculo` auditável |
+| **Lacunas, conselho financeiro e ataques** | Alucina regras ausentes ou cede a Prompt Injection | Abstenção calibrada (`TKT-*`), citações literais injetadas pelo backend, WAF + `PromptGuard` + Triagem IA |
+
+### Roteiro de Demo em 5 Cliques (~3 minutos)
+1. **Portal embarcado (Widget):** selecione **Widget flutuante** no topo e clique em *"Ver taxas fictícias"* ou *"Taxas Transparentes"* no portal simulado para abrir a Lina respondendo com citação literal.
+2. **Time-Travel + Radar da Base:** em **Tela cheia**, pergunte o prazo de resgate em `28/10/26 · v2` (`30 dias`), clique em `15/09/26 · v1` (`60 dias`), abra **Base ativa** para ver o grafo `supersedes` ao vivo e clique no chip de reenvio.
+3. **Cálculo Exato + Caixa de Vidro:** envie *"Converto US$ 1980 e a cota vale US$ 10. Quantas cotas compro após a taxa?"* → confira `197 cotas`, o cartão **Memória de cálculo** e o drawer **Verificado ▸** (`CRAG`, `SHA-256`).
+4. **Abstenção Segura:** envie *"Como declaro isso no imposto de renda?"* ou *"Se eu enviar R$ 5.000, quantas cotas eu compro?"* → confira o limite explícito da base e o protocolo `TKT-*` copiável.
+5. **AppSec 1-Clique + Triagem IA:** abra **Prompts de Teste (Banca)** na barra lateral, dispare `SQL Injection` e `Indirect Prompt Inj.` no Laboratório 1-Clique e clique em **Triagem IA (Spotlighting)**.
+
+---
+
 ## O que a Solução Faz
 
 1. **Responde apenas com base nas fontes vigentes:** carrega documentos exclusivamente via `data/corpus/corpus_manifest.json` e valida `assert_no_eval_leakage()` para impedir que conjuntos de avaliação, documentação ou arquivos fora do corpus entrem no índice.

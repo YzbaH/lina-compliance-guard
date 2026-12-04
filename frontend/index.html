@@ -1380,6 +1380,9 @@
                             <span className="font-mono truncate min-w-0">{meta.detail}</span>
                           </React.Fragment>
                         )}
+                        <span className="shrink-0 opacity-60 ml-0.5" aria-hidden="true">
+                          {showVerifyDetails ? "▾" : "▸"}
+                        </span>
                       </button>
 
                       {showVerifyDetails && (
@@ -2215,6 +2218,7 @@
                         </div>
                         <div className="text-[10px] glina-muted truncate">
                           v{doc.versao} · {doc.vigencia}
+                          {doc.supersedes ? ` · substitui ${doc.supersedes}` : ""}
                         </div>
                       </div>
                     );

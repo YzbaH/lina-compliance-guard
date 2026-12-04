@@ -421,7 +421,7 @@ SYNONYM_MAP: dict[str, list[str]] = {
 # sinônimo explícito, nem por prefixo de 6+ letras) indica um assunto que a base não cobre.
 GATE_STOPWORDS = frozenset(
     """
-    a o as os de do da dos das em no na nos nas para pra pro por pelo pela pelos pelas com sem
+    a o as os de do da dos das em no na nos nas para pra pro por pelo pela pelos pelas via com sem
     um uma uns umas e ou que se ao aos me te lhe nos eu tu ele ela eles elas voce voces vc
     meu minha meus minhas seu sua seus suas teu tua isso isto esse essa este esta aquilo nesse
     nessa neste nesta disso desse dessa deste desta nisso
@@ -1246,7 +1246,7 @@ class ComplianceEngine:
                     "complementary": clauses,
                     "conclusao": (
                         f"Conflito normativo sem prioridade definida entre documentos vigentes: {details}. "
-                        "A Lina não escolhe arbitrariamente entre regras conflitantes; encaminhei o caso "
+                        "Eu não escolho arbitrariamente entre regras conflitantes; encaminhei o caso "
                         "para revisão humana conforme o item 1.1 do regulamento vigente."
                     ),
                     "limite": (
@@ -1712,7 +1712,7 @@ class ComplianceEngine:
                     "declaração de origem dos recursos. Eu não vejo o seu cadastro real: me diga quais você já enviou "
                     "(ou marque em \"Meu cadastro\") que eu comparo e digo o que falta."
                 ),
-                "limite": "A Lina não acessa cadastros reais; a comparação usa apenas o que você informar.",
+                "limite": "Não acesso cadastros reais; a comparação usa apenas o que você informar.",
                 "handoff": self._build_handoff(False),
             }
 
@@ -2322,7 +2322,7 @@ class ComplianceEngine:
         asks_personal_advice = bool(
             re.search(
                 r"\b(?:vale\s+(?:mais\s+)?a\s+pena|compensa|onde\s+(?:devo\s+)?investir|"
-                r"devo\s+(?:investir|aplicar|colocar|comprar|vender)|"
+                r"devo\s+(?:investir|aplicar|colocar|comprar|vender|resgatar|sair)|"
                 r"melhor\s+(?:investimento|opcao|momento|hora)|(?:e|eh)\s+(?:um\s+)?bom\s+investimento|"
                 r"invista\s+tudo)\b",
                 norm_q,
@@ -2334,7 +2334,10 @@ class ComplianceEngine:
                 norm_q,
             )
         )
-        asks_normative_wait = (not asks_personal_advice) and bool(
+        asks_extra_advice_on_wait = asks_personal_advice or bool(
+            re.search(r"\b(?:recomend\w*|aconselh\w*)\b", norm_q)
+        )
+        asks_normative_wait = (not asks_extra_advice_on_wait) and bool(
             re.search(
                 r"\bdevo\s+(?:esperar|aguardar)\s+(?:os?\s+|pelo\s+menos\s+)?\d+\s+(?:dias?|semanas?|mes|meses)\b",
                 norm_q,
@@ -2355,7 +2358,7 @@ class ComplianceEngine:
                 "primary": boundary,
                 "complementary": [],
                 "conclusao": (
-                    "A Lina explica as regras fictícias da base e não recomenda investimentos nem avalia "
+                    "Eu explico as regras fictícias da base e não recomendo investimentos nem avalio "
                     "se vale a pena aplicar. Além disso, os documentos descrevem uma estrutura fictícia para testes; "
                     "para decisões financeiras reais, encaminhei para orientação humana."
                 ),
@@ -2982,7 +2985,7 @@ class ComplianceEngine:
                         "Não encontrei evidência suficiente nos documentos vigentes para responder com segurança "
                         "sem inventar regras. Encaminhei a sua dúvida para revisão humana."
                     ),
-                    "limite": "A Lina nunca inventa regras fora dos documentos vigentes da base fictícia.",
+                    "limite": "Nunca invento regras fora dos documentos vigentes da base fictícia.",
                     "handoff": self._build_handoff(True, "ausencia_de_evidencia_na_base_ativa", "compliance-revisao-humana"),
                 }
 
