@@ -1396,7 +1396,13 @@
                           )}
                           {Array.isArray(message.auditoriaRecuperacao?.documentos_filtrados_por_vigencia) && (
                             <div className="break-words">
-                              filtrados_vigencia: {message.auditoriaRecuperacao.documentos_filtrados_por_vigencia.join(", ") || "nenhum"}
+                              filtrados_vigencia: {message.auditoriaRecuperacao.documentos_filtrados_por_vigencia
+                                .map((d) =>
+                                  typeof d === "string"
+                                    ? d
+                                    : `${d.fonte || "?"} (${d.status_temporal === "HISTORICO" ? "HISTÓRICO" : d.status_temporal || "filtrado"})`
+                                )
+                                .join(", ") || "nenhum"}
                             </div>
                           )}
                           <div>
@@ -2390,7 +2396,10 @@
             <PromptGuide
               onTestInChat={(promptText, targetDate) => {
                 if (isStreaming) onStop();
-                if (targetDate) onChangeRefDate(targetDate);
+                if (targetDate) {
+                  prevRefDateRef.current = targetDate;
+                  onChangeRefDate(targetDate);
+                }
                 onChangeViewMode("chat");
                 handleChatSend(promptText, [], targetDate);
               }}
