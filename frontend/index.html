@@ -2307,12 +2307,12 @@
       const prevConvIdRef = useRef(conversation?.id || null);
       const [pendingResendDate, setPendingResendDate] = useState(null);
 
-      // Auto-scroll only when the user is already near the bottom (avoids scroll fighting)
+      // Auto-scroll only the inner message container (never shifts outer overflow-hidden containers like mobile widget sheet)
       useEffect(() => {
         const el = scrollContainerRef.current;
-        if (!bottomRef.current) return;
-        if (!el || el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
-          bottomRef.current.scrollIntoView({ behavior: "smooth" });
+        if (!el) return;
+        if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
+          el.scrollTop = el.scrollHeight;
         }
       }, [conversation?.messages, isStreaming]);
 
@@ -2974,8 +2974,8 @@
                     : "translateY(100%)",
                 }}
                 className={`absolute inset-x-0 bottom-0 z-40 h-[90%] rounded-t-[20px] glina-bg shadow-2xl flex flex-col overflow-hidden ${
-                  dragOffsetY > 0 ? "transition-none" : "transition-transform duration-200 ease-out"
-                } ${isOpen ? "pointer-events-auto" : "pointer-events-none"}`}
+                  dragOffsetY > 0 ? "transition-none" : "transition-all duration-200 ease-out"
+                } ${isOpen ? "pointer-events-auto visible opacity-100" : "pointer-events-none invisible opacity-0"}`}
               >
                 {/* Interactive top drag handle (click or drag > 60px to close) */}
                 <button
