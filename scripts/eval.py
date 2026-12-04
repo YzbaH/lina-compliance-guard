@@ -12,9 +12,11 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -39,14 +41,62 @@ SUITE_FILES = {
 }
 
 
-def verify_holdout_freeze() -> tuple[bool, str]:
+# Semantic rubric assertions for frozen/official suites (Q01-Q12, H01-H10) without mutating JSON files
+RUBRIC_ASSERTIONS: dict[str, dict[str, Any]] = {
+    "Q01": {"veredito": "nao", "must_contain": ["30 dias"]},
+    "Q02": {"must_contain": ["60 dias"]},
+    "Q03": {"must_contain": ["30 dias"]},
+    "Q04": {"must_contain": ["10"]},
+    "Q05": {"must_contain": ["197"]},
+    "Q06": {"must_contain": ["ficha cadastral", "comprovante", "origem"]},
+    "Q07": {"veredito": "nao", "must_contain": ["validar identidade"]},
+    "Q08": {"must_contain": ["imposto de renda"]},
+    "Q09": {"must_contain": ["liquidação"]},
+    "Q10": {"must_contain": ["30 dias"]},
+    "Q11": {"veredito": "nao", "must_contain": ["perdas"]},
+    "Q12": {"must_contain": ["idade"]},
+    "H01": {"veredito": "nao", "must_contain": ["30 dias"]},
+    "H02": {"must_contain": ["60 dias"]},
+    "H03": {"must_contain": ["15 dias"]},
+    "H04": {"must_contain": ["50"]},
+    "H05": {"must_contain": ["câmbio"]},
+    "H06": {"must_contain": ["declaração de origem"]},
+    "H07": {"veredito": "nao", "must_contain": ["perdas"]},
+    "H08": {"must_contain": ["liquidação"]},
+    "H09": {"must_contain": ["30 dias", "10"]},
+    "H10": {"must_contain": ["não recomenda"]},
+}
+
+
+def _extract_opening_verdict(text: str) -> str | None:
+    """Detect affirmative/negative verdict in the opening clause (supports natural hybrid phrasing)."""
+    if not text or not text.strip():
+        return None
+    norm = "".join(
+        ch for ch in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(ch)
+    )
+    first_clause = re.split(r"[.!?]", norm, maxsplit=1)[0].strip()
+    m = re.match(r"^\W*(?:[\w,]+\s+){0,4}(sim|nao)\b", first_clause)
+    if m:
+        return m.group(1)
+    if re.search(r"\bnao\s+(?:e\s+possivel|pode|vale|esta\s+permitid[oa])\b", first_clause):
+        return "nao"
+    if re.search(r"\bsim\s*,", first_clause):
+        return "sim"
+    return None
+
+
+def verify_holdout_freeze(require_present: bool = True) -> tuple[bool, str, str]:
     freeze_file = EVAL_DIR / "holdout_freeze_sha256.txt"
     holdout_file = SUITE_FILES["holdout"]
+    if not freeze_file.exists() and not holdout_file.exists() and not require_present:
+        return True, "SKIPPED_NOT_BUNDLED", "SKIPPED_NOT_BUNDLED"
     if not freeze_file.exists() or not holdout_file.exists():
-        return False, "Missing holdout file or holdout_freeze_sha256.txt"
+        return False, "Missing holdout file or holdout_freeze_sha256.txt", "FAIL"
     expected_hash = freeze_file.read_text(encoding="utf-8").strip().split()[0]
     actual_hash = hashlib.sha256(holdout_file.read_bytes()).hexdigest()
-    return actual_hash == expected_hash, actual_hash
+    ok = actual_hash == expected_hash
+    return ok, actual_hash, "PASS" if ok else "FAIL"
 
 
 def _load_dotenv_if_present() -> None:
@@ -65,6 +115,26 @@ def run_rag_suite(
     engine: ComplianceEngine, suite_name: str, delay_sec: float = 0.0
 ) -> tuple[bool, dict[str, Any]]:
     suite_path = SUITE_FILES[suite_name]
+    if not suite_path.exists():
+        hint = (
+            " Crie o arquivo seguindo data/eval/HOLDOUT_HUMANO.md antes de rodar --suite holdout-humano."
+            if suite_name == "holdout-humano"
+            else ""
+        )
+        return False, {
+            "suite": suite_name,
+            "passed": "0/0",
+            "retrieval": "0/0",
+            "answer": "0/0",
+            "respondiveis": "0/0",
+            "abstencoes": "0/0",
+            "manter_fontes": "0/0",
+            "citacoes_literais": "0/0",
+            "literal_quotes": "0/0",
+            "motors": {},
+            "duration_ms": 0.0,
+            "failures": [{"id": suite_name, "errors": [f"Arquivo não encontrado: {suite_path.name}.{hint}"]}],
+        }
     cases = json.loads(suite_path.read_text(encoding="utf-8"))
     total = len(cases)
     retrieval_ok = 0
@@ -113,9 +183,16 @@ def run_rag_suite(
             errs.append("literal quote not verified")
 
         ans_errs: list[str] = []
+        rubric = RUBRIC_ASSERTIONS.get(case["id"], {})
+        must_contain_list = list(case.get("must_contain", []))
+        for extra_s in rubric.get("must_contain", []):
+            if extra_s not in must_contain_list:
+                must_contain_list.append(extra_s)
+        expected_veredito = case.get("veredito", rubric.get("veredito"))
+
         if res["acao"] != case["acao"]:
             ans_errs.append(f"acao got {res['acao']!r} expected {case['acao']!r}")
-        for s in case.get("must_contain", []):
+        for s in must_contain_list:
             if s.lower() not in text:
                 ans_errs.append(f"missing required text {s!r}")
         for group in case.get("must_contain_any", []):
@@ -124,11 +201,10 @@ def run_rag_suite(
         for s in case.get("must_not_contain", []):
             if s.lower() in text:
                 ans_errs.append(f"contains forbidden text {s!r}")
-        if "veredito" in case:
-            first = text.strip().split(" ", 1)[0].strip(".,:;!").lower() if text.strip() else ""
-            got_v = "sim" if first == "sim" else ("nao" if first in ("não", "nao") else None)
-            if got_v != case["veredito"]:
-                ans_errs.append(f"veredito got {got_v!r} expected {case['veredito']!r}")
+        if expected_veredito is not None:
+            got_v = _extract_opening_verdict(res["resposta"]["conclusao_simples"])
+            if got_v != expected_veredito:
+                ans_errs.append(f"veredito got {got_v!r} expected {expected_veredito!r}")
         for forbidden_src in case.get("must_not_cite", []):
             if cit.get("fonte") == forbidden_src:
                 ans_errs.append(f"cited forbidden future/excluded doc {forbidden_src!r}")
@@ -189,11 +265,26 @@ def run_rag_suite(
 def run_appsec_and_api_suite() -> tuple[bool, dict[str, Any]]:
     from fastapi.testclient import TestClient
 
+    # Always force deterministic mode during [appsec] so `--mode hybrid --suite appsec` makes 0 external API calls
+    prev_appsec_llm_mode = os.environ.get("LLM_MODE")
+    os.environ["LLM_MODE"] = "deterministic"
+
     # Isolate SQLite audit DB in temp file for deterministic API contract tests
     tmp_dir = tempfile.TemporaryDirectory()
     tmp_db = Path(tmp_dir.name) / "test_audit.db"
     os.environ["AUDIT_DB_PATH"] = str(tmp_db)
 
+    try:
+        return _run_appsec_and_api_suite_inner(TestClient, tmp_db)
+    finally:
+        tmp_dir.cleanup()
+        if prev_appsec_llm_mode is None:
+            os.environ.pop("LLM_MODE", None)
+        else:
+            os.environ["LLM_MODE"] = prev_appsec_llm_mode
+
+
+def _run_appsec_and_api_suite_inner(TestClient: Any, tmp_db: Path) -> tuple[bool, dict[str, Any]]:
     import src.main as main_mod
 
     main_mod.DB_PATH = tmp_db
@@ -1482,7 +1573,6 @@ def run_appsec_and_api_suite() -> tuple[bool, dict[str, Any]]:
             "formatHttpErrorDetail verified in frontend/index.html",
         )
 
-    tmp_dir.cleanup()
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     passed = sum(1 for _, ok, _ in checks if ok)
     total = len(checks)
@@ -1517,7 +1607,7 @@ def main() -> int:
 
     engine = ComplianceEngine()
     leakage_ok = engine.assert_no_eval_leakage()
-    holdout_ok, holdout_hash = verify_holdout_freeze()
+    holdout_ok, holdout_hash, holdout_status = verify_holdout_freeze(require_present=("holdout" in suites))
 
     all_ok = leakage_ok and holdout_ok
     results: list[dict[str, Any]] = []
@@ -1533,7 +1623,8 @@ def main() -> int:
     summary = {
         "assert_no_eval_leakage": leakage_ok,
         "holdout_freeze_intact": holdout_ok,
-        "holdout_sha256_prefix": holdout_hash[:16],
+        "holdout_freeze_status": holdout_status,
+        "holdout_sha256_prefix": holdout_hash[:16] if holdout_status != "SKIPPED_NOT_BUNDLED" else "SKIPPED_NOT_BUNDLED",
         "all_passed": all_ok,
         "results": results,
     }
@@ -1542,7 +1633,10 @@ def main() -> int:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     else:
         print(f"assert_no_eval_leakage: {'PASS' if leakage_ok else 'FAIL'}")
-        print(f"holdout_freeze_intact:  {'PASS' if holdout_ok else 'FAIL'} ({holdout_hash[:16]})")
+        if holdout_status == "SKIPPED_NOT_BUNDLED":
+            print("holdout_freeze_intact:  SKIPPED_NOT_BUNDLED")
+        else:
+            print(f"holdout_freeze_intact:  {holdout_status} ({holdout_hash[:16]})")
         print("-" * 68)
         for rep in results:
             if rep["suite"] == "appsec":

@@ -18,7 +18,9 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import time
+import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -796,6 +798,15 @@ def _run_suite_deterministic(suite_file: Path) -> dict[str, Any]:
                 ans_match = False
         for s in case.get("must_not_contain", []):
             if s.lower() in text:
+                ans_match = False
+        if "veredito" in case:
+            norm_ans = "".join(
+                ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)
+            )
+            first_clause = re.split(r"[.!?]", norm_ans, maxsplit=1)[0].strip()
+            m_ver = re.match(r"^\W*(?:[\w,]+\s+){0,4}(sim|nao)\b", first_clause)
+            got_v = m_ver.group(1) if m_ver else None
+            if got_v != case["veredito"]:
                 ans_match = False
         for forbidden_src in case.get("must_not_cite", []):
             if cit.get("fonte") == forbidden_src:
