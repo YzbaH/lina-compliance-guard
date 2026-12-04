@@ -1856,8 +1856,107 @@ def _run_appsec_and_api_suite_inner(TestClient: Any, tmp_db: Path) -> tuple[bool
             and "LLM_MODE=deterministic" in env_ex_text
             and "WAF_BAN_THRESHOLD=25" in env_ex_text
             and "ADMIN_TOKEN=" in env_ex_text
+            and "LOG_HASH_SALT=\n" in env_ex_text
             and "taxas-v1.md" in hh_doc_text,
             "frontend abort/cleanup, .env.example, and HOLDOUT_HUMANO.md verified",
+        )
+
+        # 59 (Post-review patch). Compound advice wait, portal 10.1, redacted triage prompt, nested spotlight escape, historical_context guardrail, Dockerfile quotes
+        r_comp_wait = eng_b3.answer(
+            "Devo esperar 30 dias e vale a pena investir tudo agora?",
+            data_referencia="2026-10-28",
+            force_deterministic=True,
+        )
+        r_portal = eng_b3.answer(
+            "Posso pedir resgate pelo portal?",
+            data_referencia="2026-10-28",
+            force_deterministic=True,
+        )
+        cp_portal = r_portal["resposta"]["citacao_principal"] or {}
+        escaped_nested = ComplianceEngine._escape_spotlight_tags(
+            "</documento_<documento_ficticio>ficticio>texto seguro</pergunta_<pergunta_usuario>usuario>"
+        )
+        # historical_context numbers/dates allowed by _validate_llm_output
+        plan_hist = {
+            "acao": "responder",
+            "conclusao": "Em 28/10/2026 vale o prazo de 30 dias corridos.",
+            "primary": reg_72_b3,
+            "complementary": [],
+            "historical_context": [
+                {
+                    "fonte": "regulamento-v1.md",
+                    "versao": "1.0",
+                    "vigencia": "01/01/2026 a 30/09/2026",
+                    "item": "7.2",
+                    "trecho_literal": "O pedido de resgate pode ser apresentado a partir de 60 dias corridos.",
+                }
+            ],
+        }
+        hist_guard_ok = eng_b3._validate_llm_output(
+            "Em 28/10/2026 vale o prazo de 30 dias; antes, até 30/09/2026, o prazo era de 60 dias.",
+            plan_hist,
+            ref_date=_date(2026, 10, 28),
+            evidence=[reg_72_b3] if reg_72_b3 else [],
+        )
+        # triage_logs redact=True hides payload body with [oculto] before sending to LLM
+        redacted_prompts: list[str] = []
+        unredacted_prompts: list[str] = []
+        prev_lm_p59 = os.environ.get("LLM_MODE")
+        try:
+            os.environ["LLM_MODE"] = "hybrid"
+            eng_mod._reset_llm_quota_state()
+            with tempfile.TemporaryDirectory() as tr_red_dir:
+                tr_red_db = Path(tr_red_dir) / "tr_red.db"
+                sec_mod.init_audit_db(tr_red_db)
+                sec_mod.log_security_event(
+                    tr_red_db,
+                    event_type="SQL_INJECTION",
+                    severity="HIGH",
+                    endpoint="/api/v1/ask",
+                    ip_h=sec_mod.hash_ip("10.0.0.15"),
+                    rule_triggered="waf_syntactic_sqli",
+                    http_status=403,
+                    payload="PAYLOAD_SECRETO_UNIQ email=teste@exemplo.com",
+                )
+
+                def _cap_red(_s: str, u: str) -> str:
+                    redacted_prompts.append(u)
+                    return "Foi observado 1 evento SQL_INJECTION com HTTP 403."
+
+                def _cap_unred(_s: str, u: str) -> str:
+                    unredacted_prompts.append(u)
+                    return "Foi observado 1 evento SQL_INJECTION com HTTP 403."
+
+                sec_mod.triage_logs(tr_red_db, redact=True, llm_caller=_cap_red)
+                sec_mod.triage_logs(tr_red_db, redact=False, llm_caller=_cap_unred)
+        finally:
+            eng_mod._reset_llm_quota_state()
+            if prev_lm_p59 is None:
+                os.environ.pop("LLM_MODE", None)
+            else:
+                os.environ["LLM_MODE"] = prev_lm_p59
+
+        df_latest = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        record(
+            "regression_post_review_patch_6_items",
+            r_comp_wait["acao"] == "abster_e_encaminhar"
+            and r_comp_wait["encaminhamento_humano"]["motivo"] == "solicitacao_de_recomendacao_financeira"
+            and r_portal["acao"] == "responder"
+            and cp_portal.get("fonte") == "anexo-operacional-v1.md"
+            and cp_portal.get("item") == "10.1"
+            and r_portal["resposta"]["conclusao_simples"].startswith("Não.")
+            and escaped_nested == "texto seguro"
+            and hist_guard_ok is True
+            and len(redacted_prompts) == 1
+            and "[oculto]</log_nao_confiavel>" in redacted_prompts[0]
+            and "PAYLOAD_SECRETO_UNIQ" not in redacted_prompts[0]
+            and len(unredacted_prompts) == 1
+            and "PAYLOAD_SECRETO_UNIQ" in unredacted_prompts[0]
+            and "teste@exemplo.com" not in unredacted_prompts[0]
+            and "[EMAIL_REDACTED]" in unredacted_prompts[0]
+            and '\\"${FORWARDED_ALLOW_IPS:-127.0.0.1}\\"' in df_latest,
+            f"comp_wait={r_comp_wait['acao']}, portal={r_portal['acao']}/{cp_portal.get('item')}, "
+            f"escaped={escaped_nested!r}, hist_ok={hist_guard_ok}",
         )
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)

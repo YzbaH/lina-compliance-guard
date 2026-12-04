@@ -486,6 +486,7 @@ GATE_SYNONYMS: dict[str, tuple[str, ...]] = {
     "formato": ("pdf",), "foto": ("imagem",), "fotos": ("imagem",), "print": ("imagem",), "scan": ("pdf",), "mudei": ("mudanca",), "app": ("aplicativo",), "volta": ("resgate",), "devolver": ("resgate",),
     "hierarquia": ("prioridade",), "valendo": ("vigente",), "vigor": ("vigente",), "minima": ("minimo",),
     "periodo": ("prazo",), "casa": ("endereco",), "site": ("aplicativo", "canal"),
+    "portal": ("aplicativo", "canal"), "web": ("aplicativo", "canal"), "navegador": ("aplicativo", "canal"),
     "entram": ("contem",), "incluem": ("contem",), "inclui": ("contem",), "kyc": ("kyc",), "faq": ("faq",),
 }
 
@@ -1970,8 +1971,14 @@ class ComplianceEngine:
 
     @staticmethod
     def _escape_spotlight_tags(text: str) -> str:
-        """Prevent delimiter breakout via injected closing XML tags inside chunks or user prompt."""
-        return re.sub(r"</?(?:documento_ficticio|pergunta_usuario)[^>]*>", "", text, flags=re.IGNORECASE)
+        """Prevent delimiter breakout via injected or nested XML tags inside chunks or user prompt."""
+        pattern = re.compile(r"</?(?:documento_ficticio|pergunta_usuario)[^>]*>", re.IGNORECASE)
+        prev = text
+        while True:
+            curr = pattern.sub("", prev)
+            if curr == prev:
+                return curr
+            prev = curr
 
     @staticmethod
     def _validate_llm_output(
@@ -2039,6 +2046,23 @@ class ComplianceEngine:
             value_parts.extend([cl.texto, cl.vigencia_texto])
             date_blob_parts.append(cl.vigencia_texto)
             exact_literals.update({cl.versao, cl.item})
+        for h_item in (plan.get("historical_context") or []):
+            if isinstance(h_item, Clause):
+                value_parts.extend([h_item.texto, h_item.vigencia_texto])
+                date_blob_parts.append(h_item.vigencia_texto)
+                exact_literals.update({h_item.versao, h_item.item})
+            elif isinstance(h_item, dict):
+                h_txt = str(h_item.get("trecho_literal") or "")
+                h_vig = str(h_item.get("vigencia") or "")
+                h_ver = str(h_item.get("versao") or "")
+                h_it = str(h_item.get("item") or "")
+                value_parts.extend([h_txt, h_vig])
+                if h_vig:
+                    date_blob_parts.append(h_vig)
+                if h_ver:
+                    exact_literals.add(h_ver)
+                if h_it:
+                    exact_literals.add(h_it)
 
         date_blob = " ".join(date_blob_parts)
         for d1, d2, d3 in re.findall(r"\b(\d{2})/(\d{2})/(\d{4})\b", date_blob):
@@ -2309,7 +2333,7 @@ class ComplianceEngine:
                 norm_q,
             )
         )
-        asks_normative_wait = bool(
+        asks_normative_wait = (not asks_personal_advice) and bool(
             re.search(
                 r"\bdevo\s+(?:esperar|aguardar)\s+(?:os?\s+|pelo\s+menos\s+)?\d+\s+(?:dias?|semanas?|mes|meses)\b",
                 norm_q,

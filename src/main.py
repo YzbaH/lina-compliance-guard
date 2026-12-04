@@ -23,7 +23,7 @@ import time
 import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import anyio
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -93,8 +93,8 @@ class AskRequest(BaseModel):
 class SimulationOptions(BaseModel):
     modo_corpus: Literal["oficial", "adversarial"] = "oficial"
     ativar_conflito_vigente: bool = False
-    fontes_removidas: list[str] = Field(default_factory=list)
-    checklist_kyc_enviado: list[str] | None = None
+    fontes_removidas: list[Annotated[str, Field(max_length=120)]] = Field(default_factory=list, max_length=20)
+    checklist_kyc_enviado: list[Annotated[str, Field(max_length=120)]] | None = Field(default=None, max_length=10)
     divergencia_kyc: bool = False
 
 
@@ -564,8 +564,9 @@ def simulate_compliance(payload: SimulateRequest, request: Request):
 
 
 @app.post("/api/v1/admin/login")
-async def honeypot_admin_login(payload: AdminLoginRequest, request: Request):
+def honeypot_admin_login(payload: AdminLoginRequest, request: Request):
     """Honeypot endpoint: the public app has no login; repeated hits trigger BRUTE_FORCE_AUTH."""
+    _ensure_audit_db()
     ip_h = hash_ip(_client_ip(request))
     attempts, exceeded = brute_force_tracker.record_attempt(ip_h)
     status_code = 429 if exceeded else 401

@@ -625,7 +625,8 @@ def triage_logs(
     if llm_mode != "deterministic" and (api_key or llm_caller is not None):
         spotlighted_logs = "\n".join(
             f'<log_nao_confiavel id="{e["id"]}" tipo="{_escape_log(e["event_type"])}" endpoint="{_escape_log(e["endpoint"])}" '
-            f'ip_hash="{_escape_log(e["ip_hash"])}" http="{e["http_status"]}">{_escape_log(mask_pii(str(e["payload_excerpt"])))}</log_nao_confiavel>'
+            f'ip_hash="{_escape_log(e["ip_hash"])}" http="{e["http_status"]}">'
+            f'{"[oculto]" if redact else _escape_log(mask_pii(str(e["payload_excerpt"])))}</log_nao_confiavel>'
             for e in events[:15]
         )
         system_instruction = (
